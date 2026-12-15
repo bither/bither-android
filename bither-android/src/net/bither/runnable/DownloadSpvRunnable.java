@@ -18,6 +18,9 @@ package net.bither.runnable;
 
 import net.bither.bitherj.core.Block;
 import net.bither.bitherj.utils.BlockUtil;
+import net.bither.preference.AppSharedPreference;
+import net.bither.util.BroadcastUtil;
+import net.bither.util.NetworkUtil;
 
 
 public class DownloadSpvRunnable extends BaseRunnable {
@@ -28,6 +31,16 @@ public class DownloadSpvRunnable extends BaseRunnable {
         obtainMessage(HandlerMessage.MSG_PREPARE);
         try {
             Block block = BlockUtil.dowloadSpvBlock();
+            if (block != null && !AppSharedPreference.getInstance().getDownloadSpvFinish()) {
+                // Route recovery through the service so custom peers and Wi-Fi policy still apply.
+                if (NetworkUtil.isConnected() && (!AppSharedPreference.getInstance().getSyncBlockOnlyWifi()
+                        || NetworkUtil.isConnectedType() == NetworkUtil.NetworkType.Wifi)) {
+                    BroadcastUtil.sendBroadcastStartPeer();
+                } else {
+                    BroadcastUtil.sendBroadcastGetSpvBlockComplete(false);
+                }
+                return;
+            }
             if (block != null) {
                 obtainMessage(HandlerMessage.MSG_SUCCESS);
             } else {

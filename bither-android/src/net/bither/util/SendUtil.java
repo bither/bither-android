@@ -17,13 +17,19 @@ public class SendUtil {
             DropdownMessage.showDropdownMessage(activity, activity.getString(R.string.no_sync_complete));
             return false;
         }
-        if (PeerManager.instance().getConnectedPeers().size() == 0) {
+        PeerManager manager = PeerManager.instance();
+        long targetHeight = manager.getVerifiedSyncHeight();
+        if (targetHeight < 0) {
             DropdownMessage.showDropdownMessage(activity, R.string.tip_no_peers_connected);
             return false;
         }
-        long displayLastBlockHeight = PeerManager.instance().getConnectedPeers().get(0).getDisplayLastBlockHeight();
-        if (PeerManager.instance().getLastBlockHeight() < displayLastBlockHeight) {
-            DropdownMessage.showDropdownMessage(activity, activity.getString(R.string.tip_sync_block_height, displayLastBlockHeight - PeerManager.instance().getLastBlockHeight()));
+        long remaining = targetHeight - manager.getLastBlockHeight();
+        if (remaining > 0) {
+            DropdownMessage.showDropdownMessage(activity, activity.getString(R.string.tip_sync_block_height, remaining));
+            return false;
+        }
+        if (manager.isWaitingForBlocks()) {
+            DropdownMessage.showDropdownMessage(activity, R.string.no_sync_complete);
             return false;
         }
         return true;

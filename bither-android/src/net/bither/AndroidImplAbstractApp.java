@@ -115,6 +115,18 @@ public class AndroidImplAbstractApp extends AbstractApp {
             }
 
             @Override
+            public String getMainnetResumeRecord() {
+                return BitherApplication.mContext.getSharedPreferences("mainnet", Context.MODE_PRIVATE)
+                        .getString("verified_headers_v1", null);
+            }
+
+            @Override
+            public void setMainnetResumeRecord(String record) {
+                BitherApplication.mContext.getSharedPreferences("mainnet", Context.MODE_PRIVATE)
+                        .edit().putString("verified_headers_v1", record).apply();
+            }
+
+            @Override
             public CookieStore getCookieStore() {
                 return PersistentCookieStore.getInstance();
             }

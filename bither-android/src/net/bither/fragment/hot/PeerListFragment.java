@@ -231,6 +231,7 @@ public final class PeerListFragment extends ListFragment {
             } else {
                 context.registerReceiver(broadcastReceiver, new IntentFilter(NotificationAndroidImpl.ACTION_PEER_STATE));
             }
+            reloadPeers();
         }
 
         @Override
@@ -245,15 +246,18 @@ public final class PeerListFragment extends ListFragment {
             return peerList;
         }
 
+        private void reloadPeers() {
+            try {
+                forceLoad();
+            } catch (final RejectedExecutionException x) {
+                log.info("rejected execution: " + this);
+            }
+        }
+
         private final BroadcastReceiver broadcastReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(final Context context, final Intent intent) {
-                try {
-                    forceLoad();
-                } catch (final RejectedExecutionException x) {
-                    log.info("rejected execution: "
-                            + PeerLoader.this.toString());
-                }
+                reloadPeers();
             }
         };
     }

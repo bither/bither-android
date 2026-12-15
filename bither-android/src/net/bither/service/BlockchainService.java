@@ -35,6 +35,7 @@ import net.bither.bitherj.AbstractApp;
 import net.bither.bitherj.BitherjSettings;
 import net.bither.bitherj.core.AddressManager;
 import net.bither.bitherj.core.Block;
+import net.bither.bitherj.core.BlockChain;
 import net.bither.bitherj.core.PeerManager;
 import net.bither.bitherj.exception.BlockStoreException;
 import net.bither.bitherj.utils.BlockUtil;
@@ -294,7 +295,7 @@ public class BlockchainService {
             if (UpgradeUtil.needUpgrade()) {
                 return;
             }
-            if (!AppSharedPreference.getInstance().getDownloadSpvFinish()) {
+            if (!AppSharedPreference.getInstance().getDownloadSpvFinish() || BlockChain.getInstance().getLastBlock() == null) {
                 Block block = BlockUtil.dowloadSpvBlock();
                 if (block == null) {
                     return;

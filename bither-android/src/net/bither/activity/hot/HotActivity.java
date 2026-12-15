@@ -100,6 +100,7 @@ public class HotActivity extends BaseFragmentActivity {
     private LinearLayout llAlert;
     private TextView tvAlert;
     private ProgressBar pbAlert;
+    private boolean showingBlockLag;
 
     private final TxAndBlockBroadcastReceiver txAndBlockBroadcastReceiver = new
             TxAndBlockBroadcastReceiver();
@@ -510,15 +511,16 @@ public class HotActivity extends BaseFragmentActivity {
                 if (intent.hasExtra(ACTION_UNSYNC_BLOCK_NUMBER_INFO)) {
                     long unsyncBlockNumber = intent.getLongExtra(ACTION_UNSYNC_BLOCK_NUMBER_INFO, 0);
                     if (unsyncBlockNumber > 0) {
+                        showingBlockLag = true;
                         tvAlert.setText(getString(R.string.tip_sync_block_height, unsyncBlockNumber));
                         if (llAlert.getVisibility() == View.GONE) {
                             pbAlert.setVisibility(View.VISIBLE);
                             llAlert.setVisibility(View.VISIBLE);
                         }
-                    } else {
-                        if (unsyncBlockNumber != -2) {
-                            llAlert.setVisibility(View.GONE);
-                        }
+                    } else if (unsyncBlockNumber != -2 || showingBlockLag) {
+                        // No download peer means the previous block count is stale.
+                        showingBlockLag = false;
+                        llAlert.setVisibility(View.GONE);
                     }
                 }
             }
@@ -572,6 +574,7 @@ public class HotActivity extends BaseFragmentActivity {
             if (!intent.hasExtra(NotificationAndroidImpl.ACTION_ADDRESS_TX_LOADING_INFO)) {
                 return;
             }
+            showingBlockLag = false;
             String address = intent.getStringExtra(NotificationAndroidImpl.ACTION_ADDRESS_TX_LOADING_INFO);
             if (Utils.isEmpty(address)) {
                 llAlert.setVisibility(View.GONE);
