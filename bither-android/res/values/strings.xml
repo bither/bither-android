@@ -901,4 +901,8 @@
     <string name="sync_block_data_title">Sync Block Data Service</string>
     <string name="sync_block_data_des">Service is running, please do not close</string>
 
+    <string name="scan_monitor_requires_normal">This is an HD account monitoring QR code. Use Monitor Cold HD Account instead.</string>
+    <string name="scan_monitor_requires_hd">This scanner requires an HD account monitoring QR code. For a regular cold wallet monitoring QR code, use Monitor Bither Cold.</string>
+    <string name="scan_qr_transport_wrong_page">Scan QR code No.%1$d next. You scanned No.%2$d.</string>
+    <string name="scan_qr_transport_invalid">Invalid or inconsistent QR code. Scan the QR codes from the same operation in order.</string>
 </resources>

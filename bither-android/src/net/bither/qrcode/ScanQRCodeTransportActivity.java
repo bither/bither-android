@@ -30,6 +30,7 @@ import com.google.zxing.Result;
 import net.bither.BitherSetting;
 import net.bither.R;
 import net.bither.bitherj.qrcode.QRCodeTransportPage;
+import net.bither.bitherj.qrcode.QRCodeUtil;
 import net.bither.bitherj.utils.Utils;
 import net.bither.ui.base.DropdownMessage;
 import net.bither.util.PlaySound;
@@ -85,29 +86,45 @@ public class ScanQRCodeTransportActivity extends ScanActivity {
 		finish();
 	}
 
-	@Override
-	public boolean resultValid(String result) {
-        boolean repeated = true;
-		if (!Utils.compareString(result, lastResult)) {
-            repeated = false;
-			shake();
-		}
-		lastResult = result;
-		QRCodeTransportPage page = QRCodeTransportPage
-				.formatQrCodeTransport(result);
-		if (page == null) {
-            if (!repeated && Utils.validBicoinAddress(result) && Utils.compareString(tvTitle.getText()
-                    .toString(), getString(R.string.scan_for_all_addresses_in_bither_cold_title))) {
-                DropdownMessage.showDropdownMessage(this,
-                        R.string.add_address_watch_only_scanned_address_warning);
+    @Override
+    public boolean resultValid(String result) {
+        boolean repeated = Utils.compareString(result, lastResult);
+        lastResult = result;
+        if (!repeated) {
+            shake();
+        }
+        boolean monitor = Utils.compareString(getIntent().getStringExtra(
+                BitherSetting.INTENT_REF.TITLE_STRING),
+                getString(R.string.scan_for_all_addresses_in_bither_cold_title));
+        if (monitor && result != null && (result.startsWith(QRCodeUtil.OLD_HD_MONITOR_QR_PREFIX)
+                || result.startsWith(QRCodeUtil.HD_MONITOR_QR_PREFIX))) {
+            if (!repeated) {
+                DropdownMessage.showDropdownMessage(this, R.string.scan_monitor_requires_normal);
             }
             return false;
         }
-        if (page.getCurrentPage() == pages.size()) {
-            return true;
+        QRCodeTransportPage page;
+        try {
+            page = QRCodeTransportPage.formatQrCodeTransport(result);
+        } catch (RuntimeException e) {
+            page = null;
         }
-		return false;
-	}
+        if (page == null || (!pages.isEmpty() && page.getSumPage() != totalPage)) {
+            if (!repeated) {
+                DropdownMessage.showDropdownMessage(this, R.string.scan_qr_transport_invalid);
+            }
+            return false;
+        }
+        if (page.getCurrentPage() != pages.size()) {
+            if (!repeated) {
+                DropdownMessage.showDropdownMessage(this, getString(
+                        R.string.scan_qr_transport_wrong_page, pages.size() + 1,
+                        page.getCurrentPage() + 1));
+            }
+            return false;
+        }
+        return true;
+    }
 
 	private void flash() {
 		tv.clearAnimation();

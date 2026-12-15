@@ -864,4 +864,8 @@
     <string name="sync_block_data_title">同步區塊數據服務</string>
     <string name="sync_block_data_des">服務正在運行，請勿關閉</string>
 
+    <string name="scan_monitor_requires_normal">這是 HD 帳戶監控二維碼，請使用「監控冷 HD 帳戶」入口。</string>
+    <string name="scan_monitor_requires_hd">此處需要 HD 帳戶監控二維碼；普通冷錢包監控二維碼請使用「一鍵監控冷錢包」入口。</string>
+    <string name="scan_qr_transport_wrong_page">請先掃描第%1$d張二維碼，目前掃描的是第%2$d張。</string>
+    <string name="scan_qr_transport_invalid">二維碼格式或總頁數不一致，請依序掃描同一次操作產生的二維碼。</string>
 </resources>

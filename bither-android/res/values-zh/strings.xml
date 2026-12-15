@@ -863,4 +863,8 @@
     <string name="sync_block_data_title">同步区块数据服务</string>
     <string name="sync_block_data_des">服务正在运行，请勿关闭</string>
 
+    <string name="scan_monitor_requires_normal">这是 HD 账户监控二维码，请使用“监控冷 HD 账户”入口。</string>
+    <string name="scan_monitor_requires_hd">此处需要 HD 账户监控二维码；普通冷钱包监控二维码请使用“一键监控冷钱包”入口。</string>
+    <string name="scan_qr_transport_wrong_page">请先扫描第%1$d张二维码，当前扫描的是第%2$d张。</string>
+    <string name="scan_qr_transport_invalid">二维码格式或总页数不一致，请按顺序扫描同一次操作生成的二维码。</string>
 </resources>

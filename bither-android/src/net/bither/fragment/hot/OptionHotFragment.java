@@ -127,9 +127,7 @@ public class OptionHotFragment extends Fragment implements Selectable,
     private TextView tvPrivacyPolicy;
     private Button btnChangeAddressType;
 
-    private MonitorBitherColdUtil monitorUtil;
-
-
+    private MonitorBitherColdUtil monitor;
     private DialogProgress dp;
     private OnClickListener logoClickListener = new OnClickListener() {
 
@@ -578,25 +576,27 @@ public class OptionHotFragment extends Fragment implements Selectable,
         }
     };
 
+    private MonitorBitherColdUtil createMonitorUtil() {
+        return new MonitorBitherColdUtil(this,
+                new MonitorBitherColdUtil.MonitorBitherColdUtilDelegate() {
+                    @Override
+                    public void onAddressMonitored(ArrayList<String> addresses) {
+                        if (getActivity() instanceof HotActivity) {
+                            HotActivity hot = (HotActivity) getActivity();
+                            Intent intent = new Intent();
+                            intent.putExtra(BitherSetting.INTENT_REF.ADDRESS_POSITION_PASS_VALUE_TAG,
+                                    addresses);
+                            hot.onActivityResult(BitherSetting.INTENT_REF.SCAN_REQUEST_CODE,
+                                    Activity.RESULT_OK, intent);
+                        }
+                    }
+                });
+    }
+
     private OnClickListener monitorClick = new OnClickListener() {
         @Override
         public void onClick(View v) {
-            monitorUtil = new MonitorBitherColdUtil(OptionHotFragment.this, new
-                    MonitorBitherColdUtil.MonitorBitherColdUtilDelegate() {
-                        @Override
-                        public void onAddressMonitored(ArrayList<String> addresses) {
-                            monitorUtil = null;
-                            if (getActivity() instanceof HotActivity) {
-                                HotActivity hot = (HotActivity) getActivity();
-                                Intent intent = new Intent();
-                                intent.putExtra(BitherSetting.INTENT_REF.ADDRESS_POSITION_PASS_VALUE_TAG,
-                                        addresses);
-                                hot.onActivityResult(BitherSetting.INTENT_REF.SCAN_REQUEST_CODE, Activity
-                                        .RESULT_OK, intent);
-                            }
-                        }
-                    });
-            monitorUtil.scan();
+            monitor.scan();
         }
     };
 
@@ -651,7 +651,8 @@ public class OptionHotFragment extends Fragment implements Selectable,
         if (resultCode != Activity.RESULT_OK) {
             return;
         }
-        if (monitorUtil != null && monitorUtil.onActivityResult(requestCode, resultCode, data)) {
+        if (requestCode == BitherSetting.INTENT_REF.SCAN_ALL_IN_BITHER_COLD_REUEST_CODE) {
+            monitor.onScanResult(data);
             return;
         }
         switch (requestCode) {
@@ -690,42 +691,36 @@ public class OptionHotFragment extends Fragment implements Selectable,
                 }
                 break;
             case MonitorCodeHDRequestCode:
-                if (data.getExtras().containsKey(ScanActivity.INTENT_EXTRA_RESULT)) {
-                    String content = data.getStringExtra(ScanActivity.INTENT_EXTRA_RESULT);
-                    if (!content.startsWith(QRCodeUtil.OLD_HD_MONITOR_QR_PREFIX) && !content.startsWith(QRCodeUtil.HD_MONITOR_QR_PREFIX)) {
-                        try {
-                            final boolean isXRandom = content.indexOf(QRCodeUtil.XRANDOM_FLAG) == 0;
-                            Utils.hexStringToByteArray(isXRandom ? content.substring(1) : content);
-                            DropdownMessage.showDropdownMessage(getActivity(), R.string.hd_account_monitor_xpub_need_to_upgrade);
-                        } catch (Exception ex) {
-                            if (dp.isShowing()) {
-                                dp.dismiss();
-                            }
-                            DropdownMessage.showDropdownMessage(getActivity(), R.string
-                                    .monitor_cold_hd_account_failed);
-                        }
-                        return;
-                    }
-                    if (content.startsWith(QRCodeUtil.OLD_HD_MONITOR_QR_PREFIX)) {
-                        String normalC = content.substring(QRCodeUtil.OLD_HD_MONITOR_QR_PREFIX.length());
-                        monitorColdHdAccount(normalC, null);
+                String content = data == null ? null : data.getStringExtra(ScanActivity.INTENT_EXTRA_RESULT);
+                if (Utils.isEmpty(content)) {
+                    DropdownMessage.showDropdownMessage(getActivity(), R.string.monitor_cold_hd_account_failed);
+                    return;
+                }
+                if (content.startsWith(QRCodeUtil.OLD_HD_MONITOR_QR_PREFIX)) {
+                    String normalC = content.substring(QRCodeUtil.OLD_HD_MONITOR_QR_PREFIX.length());
+                    monitorColdHdAccount(normalC, null);
+                } else if (content.startsWith(QRCodeUtil.HD_MONITOR_QR_PREFIX)) {
+                    String c = content.substring(QRCodeUtil.HD_MONITOR_QR_PREFIX.length());
+                    String[] cStrs = c.split(QRCodeUtil.HD_MONITOR_QR_SPLIT, -1);
+                    if (cStrs.length == 2 && !Utils.isEmpty(cStrs[0]) && !Utils.isEmpty(cStrs[1])) {
+                        monitorColdHdAccount(cStrs[0], cStrs[1]);
                     } else {
-                        String c = content.substring(QRCodeUtil.HD_MONITOR_QR_PREFIX.length());
-                        if (c.contains(QRCodeUtil.HD_MONITOR_QR_SPLIT)) {
-                            String[] cStrs = c.split(QRCodeUtil.HD_MONITOR_QR_SPLIT);
-                            if (cStrs.length == 2) {
-                                monitorColdHdAccount(cStrs[0], cStrs[1]);
-                            }
-                        }
+                        DropdownMessage.showDropdownMessage(getActivity(), R.string.monitor_cold_hd_account_failed);
                     }
+                } else {
+                    // Legacy HD exports contain a compressed public key followed by a 32-byte chain code.
+                    boolean legacyHd = content.matches("\\+?0[23][0-9a-fA-F]{128}");
+                    DropdownMessage.showDropdownMessage(getActivity(), legacyHd
+                            ? R.string.hd_account_monitor_xpub_need_to_upgrade : R.string.scan_monitor_requires_hd);
                 }
                 break;
         }
     }
 
     private void monitorColdHdAccount(final String normalC, final String p2shp2wpkhC) {
+        final DialogProgress progress = dp;
         try {
-            new ThreadNeedService(dp, getActivity()) {
+            new ThreadNeedService(progress, getActivity()) {
                 @Override
                 public void runWithService(final BlockchainService service) {
                     try {
@@ -741,9 +736,7 @@ public class OptionHotFragment extends Fragment implements Selectable,
                         ThreadUtil.runOnMainThread(new Runnable() {
                             @Override
                             public void run() {
-                                if (dp.isShowing()) {
-                                    dp.dismiss();
-                                }
+                                if (!finishHdMonitorProgress(progress)) return;
                                 if (isRepeatHD(firstAddress)) {
                                     DropdownMessage
                                             .showDropdownMessage(getActivity(), R.string.monitor_cold_hd_account_failed_duplicated);
@@ -753,7 +746,7 @@ public class OptionHotFragment extends Fragment implements Selectable,
 
                                     @Override
                                     public void run() {
-                                        new ThreadNeedService(dp, getActivity()) {
+                                        new ThreadNeedService(progress, getActivity()) {
                                             @Override
                                             public void runWithService
                                                     (BlockchainService service) {
@@ -767,43 +760,15 @@ public class OptionHotFragment extends Fragment implements Selectable,
                                                     if (service != null) {
                                                         service.startAndRegister();
                                                     }
-                                                    ThreadUtil.runOnMainThread(new Runnable() {
-
-                                                        @Override
-                                                        public void run() {
-                                                            if (dp.isShowing()) {
-                                                                dp.dismiss();
-                                                            }
-                                                            DropdownMessage
-                                                                    .showDropdownMessage(getActivity(), R.string.monitor_cold_hd_account_success);
-                                                        }
-                                                    });
+                                                    showHdMonitorResult(progress, R.string.monitor_cold_hd_account_success);
                                                 } catch (HDAccount
                                                                  .DuplicatedHDAccountException
                                                         e) {
                                                     e.printStackTrace();
-                                                    ThreadUtil.runOnMainThread(new Runnable() {
-                                                        @Override
-                                                        public void run() {
-                                                            if (dp.isShowing()) {
-                                                                dp.dismiss();
-                                                            }
-                                                            DropdownMessage
-                                                                    .showDropdownMessage(getActivity(), R.string.monitor_cold_hd_account_failed_duplicated);
-                                                        }
-                                                    });
+                                                    showHdMonitorResult(progress, R.string.monitor_cold_hd_account_failed_duplicated);
                                                 } catch (Exception ex) {
                                                     ex.printStackTrace();
-                                                    ThreadUtil.runOnMainThread(new Runnable() {
-                                                        @Override
-                                                        public void run() {
-                                                            if (dp.isShowing()) {
-                                                                dp.dismiss();
-                                                            }
-                                                            DropdownMessage
-                                                                    .showDropdownMessage(getActivity(), R.string.monitor_cold_hd_account_failed);
-                                                        }
-                                                    });
+                                                    showHdMonitorResult(progress, R.string.monitor_cold_hd_account_failed);
                                                 }
                                             }
                                         }.start();
@@ -811,29 +776,31 @@ public class OptionHotFragment extends Fragment implements Selectable,
                                 }).show();
                             }
                         });
-                    } catch (AddressFormatException e) {
-                        ThreadUtil.runOnMainThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (dp.isShowing()) {
-                                    dp.dismiss();
-                                }
-                                DropdownMessage.showDropdownMessage(getActivity(), R
-                                        .string
-                                        .hd_account_monitor_xpub_need_to_upgrade);
-                            }
-                        });
+                    } catch (AddressFormatException | RuntimeException e) {
+                        showHdMonitorResult(progress, R.string.monitor_cold_hd_account_failed);
                     }
                 }
             }.start();
         } catch (Exception e) {
             e.printStackTrace();
-            if (dp.isShowing()) {
-                dp.dismiss();
-            }
-            DropdownMessage.showDropdownMessage(getActivity(), R.string
-                    .monitor_cold_hd_account_failed);
+            showHdMonitorResult(progress, R.string.monitor_cold_hd_account_failed);
         }
+    }
+
+    private boolean finishHdMonitorProgress(DialogProgress progress) {
+        if (progress != null && progress.isShowing()) progress.dismiss();
+        return progress == dp && isAdded() && getView() != null && !getActivity().isFinishing();
+    }
+
+    private void showHdMonitorResult(final DialogProgress progress, final int message) {
+        ThreadUtil.runOnMainThread(new Runnable() {
+            @Override
+            public void run() {
+                if (finishHdMonitorProgress(progress)) {
+                    DropdownMessage.showDropdownMessage(getActivity(), message);
+                }
+            }
+        });
     }
 
     private boolean isRepeatHD(String firstAddress) {
@@ -851,6 +818,19 @@ public class OptionHotFragment extends Fragment implements Selectable,
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        monitor = createMonitorUtil();
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        monitor.start();
+    }
+
+    @Override
+    public void onStop() {
+        monitor.stop();
+        super.onStop();
     }
 
     @Override

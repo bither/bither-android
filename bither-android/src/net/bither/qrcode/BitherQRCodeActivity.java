@@ -24,6 +24,7 @@ import android.support.v4.app.FragmentManager;
 import android.support.v4.app.FragmentStatePagerAdapter;
 import android.support.v4.view.ViewPager;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -50,6 +51,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class BitherQRCodeActivity extends SwipeRightFragmentActivity implements DialogQRCodeOption.ISwitchQRCode {
+    private static final String STATE_USE_OLD_QR = "use_old_qr";
+
     private List<String> contents;
     private List<String> oldContents;
     private boolean hasChangeAddress = false;
@@ -59,7 +62,7 @@ public class BitherQRCodeActivity extends SwipeRightFragmentActivity implements 
     private TextView tvFirstAddress;
     private ImageView ivSeparator;
     private ImageButton btnSwitch;
-    private boolean isNewVerion;
+    private boolean useOldQr;
     private boolean hasOldQRCode;
     private QRCodeBitpieColdSignMessage.SignMessageType signMessageType;
     private boolean isFeeTx;
@@ -102,7 +105,8 @@ public class BitherQRCodeActivity extends SwipeRightFragmentActivity implements 
             super.finish();
             overridePendingTransition(0, 0);
         } else {
-            isNewVerion = true;
+            useOldQr = oldContents != null && savedInstanceState != null
+                    && savedInstanceState.getBoolean(STATE_USE_OLD_QR);
             if (signMessageType != null) {
                 this.contents = new ArrayList<>();
                 contents.add(codeString);
@@ -115,6 +119,12 @@ public class BitherQRCodeActivity extends SwipeRightFragmentActivity implements 
                 tvTitle.setText(title);
             }
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putBoolean(STATE_USE_OLD_QR, useOldQr);
+        super.onSaveInstanceState(outState);
     }
 
     private void initView() {
@@ -149,7 +159,7 @@ public class BitherQRCodeActivity extends SwipeRightFragmentActivity implements 
 
     private void refresh() {
         boolean firestIn = pageContentList.size() == 0;
-        if (isNewVerion) {
+        if (!useOldQr) {
             pageContentList.clear();
             pageContentList.addAll(this.contents);
             if (!firestIn) {
@@ -273,16 +283,22 @@ public class BitherQRCodeActivity extends SwipeRightFragmentActivity implements 
 
         @Override
         public Fragment getItem(int index) {
-            QrCodeFragment f = new QrCodeFragment();
-            f.setDelegate(new FragmentDelegate(pageContentList, index));
-            return f;
+            return new QrCodeFragment();
+        }
+
+        @Override
+        public Object instantiateItem(ViewGroup container, int index) {
+            // Restored fragments skip getItem() and need a delegate from the new activity.
+            QrCodeFragment page = (QrCodeFragment) super.instantiateItem(container, index);
+            page.setDelegate(new FragmentDelegate(pageContentList, index));
+            return page;
         }
 
     }
 
     @Override
     public void switchQRCode() {
-        isNewVerion = !isNewVerion;
+        useOldQr = !useOldQr;
         refresh();
 
     }

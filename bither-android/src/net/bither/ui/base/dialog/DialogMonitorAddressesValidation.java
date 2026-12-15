@@ -19,8 +19,6 @@
 package net.bither.ui.base.dialog;
 
 import android.content.Context;
-import android.content.DialogInterface;
-import android.text.Layout;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
@@ -37,16 +35,16 @@ import java.util.List;
 /**
  * Created by songchenwen on 16/6/13.
  */
-public class DialogMonitorAddressesValidation extends CenterDialog implements DialogInterface
-        .OnDismissListener, View.OnClickListener {
-    private Runnable okRunnable;
-    private int clickedId;
+public class DialogMonitorAddressesValidation extends CenterDialog implements View.OnClickListener {
+    public interface Listener {
+        void onDecision(boolean confirmed);
+    }
 
-    public DialogMonitorAddressesValidation(Context context, List<String> addresses, Runnable
-            okRunnable) {
+    private final Listener listener;
+
+    public DialogMonitorAddressesValidation(Context context, List<String> addresses, Listener listener) {
         super(context);
-        this.okRunnable = okRunnable;
-        setOnDismissListener(this);
+        this.listener = listener;
         setContentView(R.layout.dialog_monitor_address_validation);
         findViewById(R.id.btn_cancel).setOnClickListener(this);
         findViewById(R.id.btn_ok).setOnClickListener(this);
@@ -73,21 +71,13 @@ public class DialogMonitorAddressesValidation extends CenterDialog implements Di
     }
 
     @Override
-    public void show() {
-        super.show();
-        clickedId = 0;
-    }
-
-    @Override
     public void onClick(View v) {
-        clickedId = v.getId();
-        dismiss();
+        if (isShowing()) listener.onDecision(v.getId() == R.id.btn_ok);
     }
 
     @Override
-    public void onDismiss(DialogInterface dialog) {
-        if (clickedId == R.id.btn_ok && okRunnable != null) {
-            okRunnable.run();
-        }
+    public void cancel() {
+        if (isShowing()) listener.onDecision(false);
+        super.cancel();
     }
 }

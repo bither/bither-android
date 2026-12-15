@@ -18,7 +18,10 @@
 
 package net.bither.util;
 
-import android.app.Activity;
+import android.arch.lifecycle.MutableLiveData;
+import android.arch.lifecycle.Observer;
+import android.arch.lifecycle.ViewModel;
+import android.arch.lifecycle.ViewModelProvider;
 import android.content.Intent;
 import android.support.v4.app.Fragment;
 
@@ -39,160 +42,178 @@ import net.bither.ui.base.dialog.DialogProgress;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
-/**
- * Created by songchenwen on 15/4/16.
- */
 public class MonitorBitherColdUtil {
+    private static final Pattern PUBLIC_KEY = Pattern.compile(
+            "\\+?(?:0[23][0-9a-fA-F]{64}|04[0-9a-fA-F]{128})");
+
     public interface MonitorBitherColdUtilDelegate {
         void onAddressMonitored(ArrayList<String> addresses);
     }
 
-    private Activity activity;
-    private Fragment fragment;
-    private DialogProgress dp;
-    private MonitorBitherColdUtilDelegate delegate;
+    private enum Stage { PARSING, CONFIRM, ADDING, SUCCESS, INVALID, FAILED }
+
+    // Survives configuration changes without retaining a window or writing QR data to disk.
+    public static class MonitorState extends ViewModel {
+        private final MutableLiveData<Stage> stage = new MutableLiveData<>();
+        private List<Address> wallets;
+        private ArrayList<String> added;
+
+        private void parse(final String content) {
+            if (stage.getValue() != null) return;
+            stage.setValue(Stage.PARSING);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (!Utils.isEmpty(content) && checkQrCodeContent(content)) {
+                            List<Address> parsed = QRCodeEnodeUtil.formatPublicString(content);
+                            if (!parsed.isEmpty() && parsed.size() == QRCodeUtil.splitString(content).length) {
+                                wallets = parsed;
+                                stage.postValue(Stage.CONFIRM);
+                                return;
+                            }
+                        }
+                    } catch (RuntimeException ignored) {
+                        // Malformed public keys must not produce a partial confirmation.
+                    }
+                    stage.postValue(Stage.INVALID);
+                }
+            }).start();
+        }
+
+        private void decide(boolean confirmed) {
+            if (stage.getValue() != Stage.CONFIRM) return;
+            final List<Address> selected = wallets;
+            wallets = null;
+            if (!confirmed) {
+                stage.setValue(null);
+                return;
+            }
+            stage.setValue(Stage.ADDING);
+            new ThreadNeedService(null, null) {
+                @Override
+                public void runWithService(BlockchainService service) {
+                    try {
+                        ArrayList<String> addresses = new ArrayList<>();
+                        for (Address address : selected) {
+                            if (!AddressManager.getInstance().getAllAddresses().contains(address)) {
+                                addresses.add(address.getAddress());
+                            }
+                        }
+                        KeyUtil.addAddressListByDesc(service, selected);
+                        added = addresses;
+                        stage.postValue(Stage.SUCCESS);
+                    } catch (Exception e) {
+                        stage.postValue(Stage.FAILED);
+                    }
+                }
+            }.start();
+        }
+    }
+
+    private final Fragment fragment;
+    private final MonitorBitherColdUtilDelegate delegate;
+    private final MonitorState state;
+    private DialogProgress progress;
+    private DialogMonitorAddressesValidation confirmation;
 
     public MonitorBitherColdUtil(Fragment fragment, MonitorBitherColdUtilDelegate delegate) {
-        this(null, fragment, delegate);
-    }
-
-    public MonitorBitherColdUtil(Activity activity, MonitorBitherColdUtilDelegate delegate) {
-        this(activity, null, delegate);
-    }
-
-    public MonitorBitherColdUtil(Activity activity, Fragment fragment,
-                                 MonitorBitherColdUtilDelegate delegate) {
         this.fragment = fragment;
-        if (fragment != null && activity == null) {
-            activity = fragment.getActivity();
-        }
-        this.activity = activity;
         this.delegate = delegate;
-        dp = new DialogProgress(activity, R.string.please_wait);
-        dp.setCancelable(false);
+        state = new ViewModelProvider(fragment, new ViewModelProvider.NewInstanceFactory())
+                .get(MonitorState.class);
     }
-
 
     public void scan() {
-        Intent intent = new Intent(activity, ScanQRCodeTransportActivity.class);
-        intent.putExtra(BitherSetting.INTENT_REF.TITLE_STRING, activity.getString(R.string
-                .scan_for_all_addresses_in_bither_cold_title));
-        if (fragment != null) {
-            fragment.startActivityForResult(intent, BitherSetting.INTENT_REF
-                    .SCAN_ALL_IN_BITHER_COLD_REUEST_CODE);
-        } else {
-            activity.startActivityForResult(intent, BitherSetting.INTENT_REF
-                    .SCAN_ALL_IN_BITHER_COLD_REUEST_CODE);
+        Intent intent = new Intent(fragment.getActivity(), ScanQRCodeTransportActivity.class);
+        intent.putExtra(BitherSetting.INTENT_REF.TITLE_STRING,
+                fragment.getString(R.string.scan_for_all_addresses_in_bither_cold_title));
+        fragment.startActivityForResult(intent, BitherSetting.INTENT_REF.SCAN_ALL_IN_BITHER_COLD_REUEST_CODE);
+    }
+
+    public void onScanResult(Intent data) {
+        state.parse(data == null ? null : data.getStringExtra(ScanActivity.INTENT_EXTRA_RESULT));
+    }
+
+    public void start() {
+        state.stage.observe(fragment, observer);
+    }
+
+    public void stop() {
+        state.stage.removeObserver(observer);
+        dismissDialogs();
+    }
+
+    private void dismissDialogs() {
+        if (progress != null) {
+            progress.dismiss();
+            progress = null;
+        }
+        if (confirmation != null) {
+            // Dismissing the old window during rotation is not a user cancellation.
+            confirmation.dismiss();
+            confirmation = null;
         }
     }
 
-    public boolean onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == BitherSetting.INTENT_REF.SCAN_ALL_IN_BITHER_COLD_REUEST_CODE &&
-                resultCode == Activity.RESULT_OK) {
-            if (data.getExtras().containsKey(ScanActivity.INTENT_EXTRA_RESULT)) {
-                final String content = data.getStringExtra(ScanActivity.INTENT_EXTRA_RESULT);
-                if (Utils.isEmpty(content) || !checkQrCodeContent(content)) {
-                    DropdownMessage.showDropdownMessage(activity, R.string
-                            .scan_for_all_addresses_in_bither_cold_failed);
-                    return true;
-                }
-                ThreadNeedService thread = new ThreadNeedService(dp, activity) {
-
-                    @Override
-                    public void runWithService(BlockchainService service) {
-                        processQrCodeContent(content, service);
+    private final Observer<Stage> observer = new Observer<Stage>() {
+        @Override
+        public void onChanged(Stage stage) {
+            dismissDialogs();
+            if (stage == null || fragment.getActivity().isFinishing()) return;
+            switch (stage) {
+                case PARSING:
+                case ADDING:
+                    progress = new DialogProgress(fragment.getActivity(), R.string.please_wait);
+                    progress.setCancelable(false);
+                    progress.show();
+                    break;
+                case CONFIRM:
+                    ArrayList<String> addresses = new ArrayList<>();
+                    for (Address address : state.wallets) {
+                        addresses.add(address.getAddress());
                     }
-                };
-                thread.start();
+                    confirmation = new DialogMonitorAddressesValidation(fragment.getActivity(),
+                            addresses, new DialogMonitorAddressesValidation.Listener() {
+                        @Override
+                        public void onDecision(boolean confirmed) {
+                            state.decide(confirmed);
+                        }
+                    });
+                    confirmation.show();
+                    break;
+                case SUCCESS:
+                    final ArrayList<String> added = state.added;
+                    state.added = null;
+                    state.stage.setValue(null);
+                    DropdownMessage.showDropdownMessage(fragment.getActivity(),
+                            R.string.scan_for_all_addresses_in_bither_cold_success, new Runnable() {
+                        @Override
+                        public void run() {
+                            delegate.onAddressMonitored(added);
+                        }
+                    });
+                    break;
+                case INVALID:
+                case FAILED:
+                    state.stage.setValue(null);
+                    DropdownMessage.showDropdownMessage(fragment.getActivity(), stage == Stage.INVALID
+                            ? R.string.scan_for_all_addresses_in_bither_cold_failed
+                            : R.string.network_or_connection_error);
+                    break;
             }
-            return true;
         }
-        return false;
-    }
+    };
 
-    private boolean checkQrCodeContent(String content) {
-        String[] strs = QRCodeUtil.splitString(content);
-        for (String str : strs) {
-            boolean checkCompressed = str.length() == 66 || ((str.length() == 67) && (str.indexOf
-                    (QRCodeUtil.XRANDOM_FLAG) == 0));
-            boolean checkUnCompressed = str.length() == 130 || ((str.length() == 131) && (str
-                    .indexOf(QRCodeUtil.XRANDOM_FLAG) == 0));
-            if (!checkCompressed && !checkUnCompressed) {
+    private static boolean checkQrCodeContent(String content) {
+        String[] keys = QRCodeUtil.splitString(content);
+        for (String key : keys) {
+            if (!PUBLIC_KEY.matcher(key).matches()) {
                 return false;
             }
         }
-        return true;
-    }
-
-    private void processQrCodeContent(String content, BlockchainService service) {
-        try {
-            final List<Address> wallets = QRCodeEnodeUtil.formatPublicString(content);
-            final ArrayList<String> addressStrs = new ArrayList<String>();
-            for(Address a : wallets){
-                addressStrs.add(a.getAddress());
-            }
-            activity.runOnUiThread(new Runnable() {
-
-                @Override
-                public void run() {
-                    if (dp.isShowing()) {
-                        dp.setThread(null);
-                        dp.dismiss();
-                    }
-                    new DialogMonitorAddressesValidation(activity, addressStrs, new Runnable() {
-                        @Override
-                        public void run() {
-                            new ThreadNeedService(dp, activity){
-                                @Override
-                                public void runWithService(BlockchainService service) {
-                                    addAddress(service, wallets);
-                                }
-                            }.start();
-                        }
-                    }).show();
-                }
-            });
-        } catch (Exception e) {
-            if (dp.isShowing()) {
-                dp.setThread(null);
-                dp.dismiss();
-            }
-            DropdownMessage.showDropdownMessage(activity, R.string
-                    .scan_for_all_addresses_in_bither_cold_failed);
-
-        }
-    }
-
-    private void addAddress(final BlockchainService service, final List<Address> wallets) {
-        try {
-            final ArrayList<String> addresses = new ArrayList<String>();
-            for (Address address : wallets) {
-                if (!AddressManager.getInstance().getAllAddresses().contains(address)) {
-                    addresses.add(address.getAddress());
-                }
-            }
-            KeyUtil.addAddressListByDesc(service, wallets);
-            activity.runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    if(dp != null && dp.isShowing()){
-                        dp.dismiss();
-                    }
-                    DropdownMessage.showDropdownMessage(activity, R.string.scan_for_all_addresses_in_bither_cold_success, new Runnable() {
-                        @Override
-                        public void run() {
-                            if (delegate != null) {
-                                delegate.onAddressMonitored(addresses);
-                            }
-                        }
-                    });
-                }
-            });
-
-        } catch (Exception e) {
-            e.printStackTrace();
-            DropdownMessage.showDropdownMessage(activity, R.string.network_or_connection_error);
-        }
+        return keys.length > 0;
     }
 }
