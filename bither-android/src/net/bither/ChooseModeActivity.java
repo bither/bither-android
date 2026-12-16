@@ -24,6 +24,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.database.sqlite.SQLiteException;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
@@ -45,6 +46,7 @@ import net.bither.activity.cold.ColdActivity;
 import net.bither.activity.hot.HotActivity;
 import net.bither.bitherj.BitherjSettings;
 import net.bither.bitherj.core.AddressManager;
+import net.bither.bitherj.db.AbstractDb;
 import net.bither.preference.AppSharedPreference;
 import net.bither.runnable.HandlerMessage;
 import net.bither.service.BlockchainService;
@@ -191,9 +193,6 @@ public class ChooseModeActivity extends BaseActivity {
                     }
                     setVersionCode();
                     initActivity();
-                    if (AppSharedPreference.getInstance().getAppMode() == BitherjSettings.AppMode.HOT) {
-                        dowloadSpvBlock();
-                    }
                     break;
                 case HandlerMessage.MSG_FAILURE:
                     if (dialogUpgrade != null) {
@@ -225,8 +224,22 @@ public class ChooseModeActivity extends BaseActivity {
                     configureColdWait();
                 }
             } else if (appMode == BitherjSettings.AppMode.HOT) {
-                BitherApplication.startBlockchainService();
-                if (!AppSharedPreference.getInstance().getDownloadSpvFinish()) {
+                // With an empty chain the activity owns the download. HotActivity starts
+                // the peer service after success. Existing tips may need peer confirmation.
+                boolean hasBlock;
+                try {
+                    hasBlock = AbstractDb.blockProvider.getLastBlock() != null;
+                } catch (SQLiteException failure) {
+                    // An unreadable chain must not start an empty-wallet download.
+                    LogUtil.e("ChooseModeActivity", failure.toString());
+                    new DialogConfirmTask(this, getString(R.string.block_data_read_failed),
+                            getString(R.string.choose_mode_warm_retry), getString(R.string.cancel),
+                            (Runnable) () -> runOnUiThread(this::initActivity),
+                            (Runnable) () -> runOnUiThread(this::finish)).show();
+                    return;
+                }
+                if (hasBlock) BitherApplication.startBlockchainService();
+                if (!hasBlock || !AppSharedPreference.getInstance().getDownloadSpvFinish()) {
                     initView();
                     checkWarmDataReady();
                     dowloadSpvBlock();
