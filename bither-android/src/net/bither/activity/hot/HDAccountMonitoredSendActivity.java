@@ -68,6 +68,9 @@ public class HDAccountMonitoredSendActivity extends SendActivity implements Dial
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (address == null) {
+            return;
+        }
         findViewById(R.id.ibtn_option).setVisibility(View.GONE);
         etPassword.setVisibility(View.GONE);
         findViewById(R.id.tv_password).setVisibility(View.GONE);
@@ -233,8 +236,8 @@ public class HDAccountMonitoredSendActivity extends SendActivity implements Dial
                         } else {
                             tx.signWithSignatures(sigs);
                         }
-                        tx.setIsSigned(true);
                         if (tx.verifySignatures()) {
+                            tx.setIsSigned(true);
                             runOnUiThread(new Runnable() {
                                 @Override
                                 public void run() {

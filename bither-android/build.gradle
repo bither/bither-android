@@ -1,6 +1,8 @@
 
 android {
     useLibrary 'org.apache.http.legacy'
+    sourceSets.test.java.srcDirs = ['test']
+    testOptions.unitTests.returnDefaultValues = true
     buildTypes {
         release {
             minifyEnabled true
@@ -20,6 +22,7 @@ configurations {
     }
 }
 dependencies {
+    testImplementation 'junit:junit:4.11'
     api 'com.google.protobuf:protobuf-java:2.5.0'
     api 'com.android.support:appcompat-v7:27.+'
     api 'com.google.zxing:core:3.1.0@jar'
