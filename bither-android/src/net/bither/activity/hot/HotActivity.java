@@ -23,6 +23,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -100,14 +101,15 @@ public class HotActivity extends BaseFragmentActivity {
     private LinearLayout llAlert;
     private TextView tvAlert;
     private ProgressBar pbAlert;
-    private boolean showingBlockLag;
+    private long unsyncedBlocks;
+    private String loadingAddress;
 
     private final TxAndBlockBroadcastReceiver txAndBlockBroadcastReceiver = new
             TxAndBlockBroadcastReceiver();
     private final ProgressBroadcastReceiver broadcastReceiver = new ProgressBroadcastReceiver();
     private final AddressIsLoadedReceiver addressIsLoadedReceiver = new AddressIsLoadedReceiver();
     private final AddressTxLoadingReceiver addressIsLoadingReceiver = new AddressTxLoadingReceiver();
-    private final PeerConnectedChangeReceiver peerConnectedChangeReceiver = new PeerConnectedChangeReceiver();
+    private final ConnectionChangeReceiver connectionChangeReceiver = new ConnectionChangeReceiver();
     private final MinerFeeBroadcastReceiver minerFeeBroadcastReceiver = new MinerFeeBroadcastReceiver();
 
     private static final int REQUEST_NOTIFICATION_PERMISSION = 100;
@@ -138,14 +140,6 @@ public class HotActivity extends BaseFragmentActivity {
             }
         }, 500);
         DialogFirstRunWarning.show(this);
-        if (!NetworkUtil.isConnected()) {
-            tvAlert.setText(R.string.tip_network_error);
-            llAlert.setVisibility(View.VISIBLE);
-        } else if (!AddressManager.getInstance().noAddress() && PeerManager.instance().getConnectedPeers().size() == 0) {
-            tvAlert.setText(R.string.tip_no_peers_connected_scan);
-            pbAlert.setVisibility(View.VISIBLE);
-            llAlert.setVisibility(View.VISIBLE);
-        }
         checkNotificationPermission();
 
     }
@@ -166,7 +160,9 @@ public class HotActivity extends BaseFragmentActivity {
         registerReceiver(txAndBlockBroadcastReceiver, intentFilter);
         registerReceiver(addressIsLoadedReceiver, new IntentFilter(NotificationAndroidImpl.ACTION_ADDRESS_LOAD_COMPLETE_STATE));
         registerReceiver(addressIsLoadingReceiver, new IntentFilter(NotificationAndroidImpl.ACTION_ADDRESS_TX_LOADING_STATE));
-        registerReceiver(peerConnectedChangeReceiver, new IntentFilter(ConnectedChangeBroadcast));
+        IntentFilter connectionFilter = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
+        connectionFilter.addAction(ConnectedChangeBroadcast);
+        registerReceiver(connectionChangeReceiver, connectionFilter);
         registerReceiver(minerFeeBroadcastReceiver, new IntentFilter(NotificationAndroidImpl.ACTION_MINER_FEE_CHANGE));
     }
 
@@ -176,7 +172,7 @@ public class HotActivity extends BaseFragmentActivity {
         unregisterReceiver(txAndBlockBroadcastReceiver);
         unregisterReceiver(addressIsLoadedReceiver);
         unregisterReceiver(addressIsLoadingReceiver);
-        unregisterReceiver(peerConnectedChangeReceiver);
+        unregisterReceiver(connectionChangeReceiver);
         unregisterReceiver(minerFeeBroadcastReceiver);
         super.onDestroy();
         BitherApplication.hotActivity = null;
@@ -193,6 +189,7 @@ public class HotActivity extends BaseFragmentActivity {
         super.onResume();
         BitherApplication.startBlockchainService();
         PeerManager.instance().notifyMaxConnectedPeerCountChange();
+        refreshHomeAlert();
         refreshTotalBalance();
     }
 
@@ -509,19 +506,8 @@ public class HotActivity extends BaseFragmentActivity {
                     pbSync.setProgress(progress);
                 }
                 if (intent.hasExtra(ACTION_UNSYNC_BLOCK_NUMBER_INFO)) {
-                    long unsyncBlockNumber = intent.getLongExtra(ACTION_UNSYNC_BLOCK_NUMBER_INFO, 0);
-                    if (unsyncBlockNumber > 0) {
-                        showingBlockLag = true;
-                        tvAlert.setText(getString(R.string.tip_sync_block_height, unsyncBlockNumber));
-                        if (llAlert.getVisibility() == View.GONE) {
-                            pbAlert.setVisibility(View.VISIBLE);
-                            llAlert.setVisibility(View.VISIBLE);
-                        }
-                    } else if (unsyncBlockNumber != -2 || showingBlockLag) {
-                        // No download peer means the previous block count is stale.
-                        showingBlockLag = false;
-                        llAlert.setVisibility(View.GONE);
-                    }
+                    unsyncedBlocks = intent.getLongExtra(ACTION_UNSYNC_BLOCK_NUMBER_INFO, 0);
+                    refreshHomeAlert();
                 }
             }
         }
@@ -552,6 +538,7 @@ public class HotActivity extends BaseFragmentActivity {
             if (intent == null || !Utils.compareString(intent.getAction(), NotificationAndroidImpl.ACTION_ADDRESS_LOAD_COMPLETE_STATE)) {
                 return;
             }
+            refreshHomeAlert();
             refreshTotalBalance();
             Fragment fragment = getFragmentAtIndex(1);
             if (fragment != null && fragment instanceof HotAddressFragment) {
@@ -568,23 +555,16 @@ public class HotActivity extends BaseFragmentActivity {
             }
             if (intent.getBooleanExtra(NotificationAndroidImpl.ACTION_ADDRESS_TX_LOAD_ERROR_INFO, false)) {
                 TransactionsUtil.isReloading = false;
+                loadingAddress = null;
+                refreshHomeAlert();
                 addressTxLoadError();
                 return;
             }
             if (!intent.hasExtra(NotificationAndroidImpl.ACTION_ADDRESS_TX_LOADING_INFO)) {
                 return;
             }
-            showingBlockLag = false;
-            String address = intent.getStringExtra(NotificationAndroidImpl.ACTION_ADDRESS_TX_LOADING_INFO);
-            if (Utils.isEmpty(address)) {
-                llAlert.setVisibility(View.GONE);
-                return;
-            }
-            tvAlert.setText(getString(R.string.tip_sync_address_tx, address));
-            if (llAlert.getVisibility() == View.GONE) {
-                pbAlert.setVisibility(View.VISIBLE);
-                llAlert.setVisibility(View.VISIBLE);
-            }
+            loadingAddress = intent.getStringExtra(NotificationAndroidImpl.ACTION_ADDRESS_TX_LOADING_INFO);
+            refreshHomeAlert();
         }
     }
 
@@ -624,18 +604,34 @@ public class HotActivity extends BaseFragmentActivity {
         threadNeedService.start();
     }
 
-    private final class PeerConnectedChangeReceiver extends BroadcastReceiver {
+    // Network and peer broadcasts can arrive in either order. Render the current
+    // state of the shared banner, including any sync that is still in progress.
+    private void refreshHomeAlert() {
+        boolean online = NetworkUtil.isConnected();
+        boolean connected = online && PeerManager.instance().isConnected();
+        if (!connected) unsyncedBlocks = 0;
+
+        String message = null;
+        if (!online) {
+            message = getString(R.string.tip_network_error);
+        } else if (!Utils.isEmpty(loadingAddress)) {
+            message = getString(R.string.tip_sync_address_tx, loadingAddress);
+        } else if (unsyncedBlocks > 0) {
+            message = getString(R.string.tip_sync_block_height, unsyncedBlocks);
+        } else if (!connected && !AddressManager.getInstance().noAddress()
+                && (!AppSharedPreference.getInstance().getSyncBlockOnlyWifi()
+                || NetworkUtil.isConnectedType() == NetworkUtil.NetworkType.Wifi)) {
+            message = getString(R.string.tip_no_peers_connected_scan);
+        }
+        tvAlert.setText(message);
+        pbAlert.setVisibility(online && message != null ? View.VISIBLE : View.GONE);
+        llAlert.setVisibility(message != null ? View.VISIBLE : View.GONE);
+    }
+
+    private final class ConnectionChangeReceiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (intent == null || !Utils.compareString(intent.getAction(), ConnectedChangeBroadcast)) {
-                return;
-            }
-            if (!intent.hasExtra(ConnectedChangeBroadcast)) {
-                return;
-            }
-            if (PeerManager.instance().getConnectedPeers().size() > 0 && llAlert.getVisibility() == View.VISIBLE && tvAlert.getText().toString().equals(getString(R.string.tip_no_peers_connected_scan))) {
-                llAlert.setVisibility(View.GONE);
-            }
+            refreshHomeAlert();
         }
     }
 

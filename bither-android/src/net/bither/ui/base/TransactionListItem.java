@@ -18,6 +18,7 @@ package net.bither.ui.base;
 
 import android.content.Context;
 import android.util.AttributeSet;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -29,6 +30,7 @@ import net.bither.R;
 import net.bither.activity.hot.AddressDetailActivity;
 import net.bither.bitherj.core.Address;
 import net.bither.bitherj.core.HDAccount;
+import net.bither.bitherj.core.In;
 import net.bither.bitherj.core.Out;
 import net.bither.bitherj.core.PeerManager;
 import net.bither.bitherj.core.Tx;
@@ -44,10 +46,15 @@ import net.bither.util.ThreadUtil;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 public class TransactionListItem extends FrameLayout implements MarketTickerChangedObserver,
         View.OnLongClickListener {
 
+    private static final Executor ADDRESS_WORKER = Executors.newSingleThreadExecutor();
+    private volatile int addressVersion;
     private AddressDetailActivity activity;
     private TransactionImmutureConfidenceIconView vConfidenceIcon;
     private ImageButton ibtnAddressFull;
@@ -95,6 +102,7 @@ public class TransactionListItem extends FrameLayout implements MarketTickerChan
     }
 
     private void showTransaction() {
+        final int version = ++addressVersion;
         if (this.transaction == null || address == null) {
             return;
         }
@@ -121,6 +129,7 @@ public class TransactionListItem extends FrameLayout implements MarketTickerChan
                     String subAddress = transaction.getFromAddress();
                     if (Utils.isEmpty(subAddress)) {
                         tvTransactionAddress.setText(BitherSetting.UNKONW_ADDRESS_STRING);
+                        findOtherInputAddress(transaction.getIns(), version);
                     } else {
                         tvTransactionAddress.setText(Utils.shortenAddress(subAddress));
                     }
@@ -137,6 +146,31 @@ public class TransactionListItem extends FrameLayout implements MarketTickerChan
                 tvTransactionAddress.setText(BitherSetting.UNKONW_ADDRESS_STRING);
             }
         }
+    }
+
+    private void findOtherInputAddress(final List<In> inputs, final int version) {
+        if (inputs.size() < 2) return;
+        // Each input can require a database read. Stop as soon as the row is rebound.
+        ADDRESS_WORKER.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    for (int i = 1; i < inputs.size() && version == addressVersion; i++) {
+                        final String found = inputs.get(i).getFromAddress();
+                        if (Utils.isEmpty(found)) continue;
+                        ThreadUtil.runOnMainThread(new Runnable() {
+                            @Override public void run() {
+                                if (version == addressVersion && !activity.isFinishing()) {
+                                    tvTransactionAddress.setText(Utils.shortenAddress(found));
+                                }
+                            }
+                        });
+                        return;
+                    }
+                } catch (RuntimeException e) {
+                    Log.w("TransactionListItem", "Could not read input address", e);
+                }
+            }
+        });
     }
 
     public void onPause() {
@@ -171,7 +205,14 @@ public class TransactionListItem extends FrameLayout implements MarketTickerChan
         @Override
         public void onClick(View v) {
             if (address instanceof HDAccount) {
-                new DialogAddressFullForHD(activity, transaction, (HDAccount) address).show(v);
+                final Tx receipt = transaction;
+                DialogAddressFullForHD dialog = new DialogAddressFullForHD(activity, receipt, (HDAccount) address);
+                dialog.show(v);
+                dialog.lookupMissingAddresses(new Runnable() {
+                    @Override public void run() {
+                        if (transaction == receipt) showTransaction();
+                    }
+                });
                 return;
             }
             LinkedHashMap<String, Long> addresses = new LinkedHashMap<String, Long>();

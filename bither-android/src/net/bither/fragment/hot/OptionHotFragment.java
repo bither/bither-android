@@ -66,6 +66,7 @@ import net.bither.bitherj.BitherjSettings;
 import net.bither.bitherj.core.AbstractHD;
 import net.bither.bitherj.core.AddressManager;
 import net.bither.bitherj.core.HDAccount;
+import net.bither.bitherj.core.PeerManager;
 import net.bither.bitherj.crypto.SecureCharSequence;
 import net.bither.bitherj.crypto.hd.DeterministicKey;
 import net.bither.bitherj.db.AbstractDb;
@@ -468,6 +469,8 @@ public class OptionHotFragment extends Fragment implements Selectable,
             }
             final AddressManager addressManager = AddressManager.getInstance();
             if (addressManager.hasHDAccountHot()) {
+                final boolean needSegwitPub = addressManager.getHDAccountHot()
+                        .getExternalPub(AbstractHD.PathType.EXTERNAL_BIP49_PATH) == null;
                 if (addressManager.hasHDAccountMonitored() && AbstractDb.hdAccountProvider.getSegwitExternalPub(addressManager.getHDAccountMonitored().getHdSeedId()) == null) {
                     DialogConfirmTask tip = new DialogConfirmTask(getActivity(), getString(R.string.address_type_switch_hd_account_cold_no_segwit_pub_tips), new Runnable() {
                         @Override
@@ -475,7 +478,7 @@ public class OptionHotFragment extends Fragment implements Selectable,
                             ThreadUtil.runOnMainThread(new Runnable() {
                                 @Override
                                 public void run() {
-                                    changeAddressType(false);
+                                    changeAddressType(needSegwitPub);
                                 }
                             });
                         }
@@ -483,11 +486,7 @@ public class OptionHotFragment extends Fragment implements Selectable,
                     tip.setCancelable(false);
                     tip.show();
                 } else {
-                    if (addressManager.getHDAccountHot().getExternalPub(AbstractHD.PathType.EXTERNAL_BIP49_PATH) == null) {
-                        changeAddressType(true);
-                    } else {
-                        changeAddressType(false);
-                    }
+                    changeAddressType(needSegwitPub);
                 }
             } else if (addressManager.hasHDAccountMonitored()) {
                 if (AbstractDb.hdAccountProvider.getSegwitExternalPub(addressManager.getHDAccountMonitored().getHdSeedId()) == null) {
@@ -501,13 +500,12 @@ public class OptionHotFragment extends Fragment implements Selectable,
         }
     };
 
-    private void changeAddressType(final boolean isOpenSegwit) {
-        final AppSharedPreference instance = AppSharedPreference.getInstance();
-        final boolean isSegwit = !instance.isSegwitAddressType();
+    private void changeAddressType(final boolean needSegwitPub) {
+        final boolean isSegwit = !AppSharedPreference.getInstance().isSegwitAddressType();
         DialogConfirmTask confirmTask = new DialogConfirmTask(getActivity(), getString(R.string.address_type_switch_tips, getString(isSegwit ? R.string.address_segwit_type : R.string.address_normal_type)), new Runnable() {
             @Override
             public void run() {
-                if (isOpenSegwit) {
+                if (needSegwitPub) {
                     ThreadUtil.runOnMainThread(new Runnable() {
                         @Override
                         public void run() {
@@ -524,11 +522,18 @@ public class OptionHotFragment extends Fragment implements Selectable,
                                                     dp.show();
                                                 }
                                             });
-                                            AddressManager addressManager = AddressManager.getInstance();
-                                            addressManager.getHDAccountHot().addSegwitPub(password);
-                                            if (addressManager.getHDAccountHot().getExternalPub(AbstractHD.PathType.EXTERNAL_BIP49_PATH) != null) {
-                                                showChangeAddressType(isSegwit, true);
+                                            HDAccount account = AddressManager.getInstance().getHDAccountHot();
+                                            try {
+                                                account.addSegwitPub(password);
+                                            } finally {
+                                                password.wipe();
+                                            }
+                                            if (AbstractDb.hdAccountAddressProvider.externalAddress(
+                                                    account.getHdSeedId(), AbstractHD.PathType.EXTERNAL_BIP49_PATH) != null) {
+                                                PeerManager.instance().refreshBloomFilterAndMempool();
+                                                applyAddressType(isSegwit);
                                             } else {
+                                                showChangeAddressType(false, false);
                                                 DropdownMessage.showDropdownMessage(getActivity(), R.string.address_type_switch_failure_tips);
                                             }
                                         }
@@ -537,13 +542,17 @@ public class OptionHotFragment extends Fragment implements Selectable,
                         }
                     });
                 } else {
-                    instance.setIsSegwitAddressType(isSegwit);
-                    showChangeAddressType(isSegwit, true);
+                    applyAddressType(isSegwit);
                 }
             }
         });
         confirmTask.setCancelable(false);
         confirmTask.show();
+    }
+
+    private void applyAddressType(boolean isSegwit) {
+        AppSharedPreference.getInstance().setIsSegwitAddressType(isSegwit);
+        showChangeAddressType(isSegwit, true);
     }
 
     private OnClickListener websiteClick = new OnClickListener() {

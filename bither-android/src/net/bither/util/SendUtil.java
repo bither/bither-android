@@ -4,6 +4,7 @@ import android.app.Activity;
 
 import net.bither.R;
 import net.bither.bitherj.core.PeerManager;
+import net.bither.service.BlockchainService;
 import net.bither.ui.base.DropdownMessage;
 
 public class SendUtil {
@@ -20,7 +21,9 @@ public class SendUtil {
         PeerManager manager = PeerManager.instance();
         long targetHeight = manager.getVerifiedSyncHeight();
         if (targetHeight < 0) {
-            DropdownMessage.showDropdownMessage(activity, R.string.tip_no_peers_connected);
+            BlockchainService.getInstance().ensurePeerConnection();
+            DropdownMessage.showDropdownMessage(activity, manager.isRunning()
+                    ? R.string.tip_no_peers_connected_scan : R.string.tip_no_peers_connected);
             return false;
         }
         long remaining = targetHeight - manager.getLastBlockHeight();

@@ -71,7 +71,7 @@ public class SubtransactionOfOwnInHDAccountListItem extends FrameLayout implemen
         tvMessage.setVisibility(View.GONE);
         flAddress.setVisibility(View.VISIBLE);
         if (value > 0) {
-            if (pathType == AbstractHD.PathType.EXTERNAL_ROOT_PATH) {
+            if (pathType.isExternal()) {
                 tvBtc.setText(R.string.address_full_for_hd_type_receiving);
             } else {
                 tvBtc.setText(R.string.address_full_for_hd_type_changing);

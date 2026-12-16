@@ -41,6 +41,7 @@ import net.bither.R;
 import net.bither.bitherj.core.Peer;
 import net.bither.bitherj.core.PeerManager;
 import net.bither.bitherj.utils.Utils;
+import net.bither.service.BlockchainService;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -93,7 +94,12 @@ public final class PeerListFragment extends ListFragment {
     public void onViewCreated(final View view, final Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        setEmptyText("No peers connected");
+        updateEmptyText();
+    }
+
+    private void updateEmptyText() {
+        setEmptyText(getString(PeerManager.instance().isRunning()
+                ? R.string.tip_no_peers_connected_scan : R.string.tip_no_peers_connected));
     }
 
     @Override
@@ -162,6 +168,7 @@ public final class PeerListFragment extends ListFragment {
     @Override
     public void onResume() {
         super.onResume();
+        BlockchainService.getInstance().ensurePeerConnection();
 
         handler.postDelayed(new Runnable() {
             @Override
@@ -272,6 +279,7 @@ public final class PeerListFragment extends ListFragment {
         public void onLoadFinished(final Loader<List<Peer>> loader,
                                    final List<Peer> peers) {
             adapter.clear();
+            if (peers.isEmpty()) updateEmptyText();
             peerCacheList = peers;
             refreshPeer();
         }

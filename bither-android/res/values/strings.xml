@@ -58,6 +58,7 @@
     <string name="address_first_seen_time">Birth Time</string>
     <string name="input_coinbase">Minning</string>
     <string name="address_cannot_be_parsed">Unknown Address</string>
+    <string name="address_lookup_from_peer">Checking with a Bitcoin peer…</string>
     <string name="address_mine">Me</string>
     <string name="copy_address">Copy</string>
     <string name="qr_code">QR Code</string>

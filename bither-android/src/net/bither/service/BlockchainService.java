@@ -53,6 +53,9 @@ import net.bither.util.UpgradeUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+
 import javax.annotation.Nonnull;
 
 public class BlockchainService {
@@ -70,8 +73,8 @@ public class BlockchainService {
     private boolean connectivityReceivered = false;
     private boolean isRepeatingAlarmSet = false;
 
-    private boolean peerCanNotRun = false;
-    private Context mContext;
+    private volatile boolean peerCanNotRun = false;
+    private volatile Context mContext;
 
     public static BlockchainService getInstance() {
         if (instance == null) {
@@ -85,17 +88,12 @@ public class BlockchainService {
             return;
         }
         if (mContext != null) {
-            if (AppSharedPreference.getInstance().getSyncInterval() != BitherSetting.SyncInterval.OnlyOpenApp && !AddressManager.getInstance().noAddress()) {
-                if (isRepeatingAlarmSet) {
-                   return;
-                }
-                scheduleSync();
-            } else {
-                if (!isRepeatingAlarmSet) {
-                    return;
-                }
-                scheduleSync();
-            }
+            boolean shouldSchedule = AppSharedPreference.getInstance().getSyncInterval() !=
+                    BitherSetting.SyncInterval.OnlyOpenApp && !AddressManager.getInstance().noAddress();
+            if (shouldSchedule != isRepeatingAlarmSet) scheduleSync();
+            // Returning to an existing process does not guarantee a new connectivity broadcast.
+            ensurePeerConnection();
+            return;
         }
         mContext = BitherApplication.mContext;
         final String lockName = mContext.getPackageName() + " blockchain sync";
@@ -109,6 +107,12 @@ public class BlockchainService {
         BroadcastUtil.sendBroadcastStartPeer();
         startMarkTimerTask();
         scheduleSync();
+    }
+
+    public void ensurePeerConnection() {
+        if (mContext != null && !peerCanNotRun && !PeerManager.instance().isConnected()) {
+            BroadcastUtil.sendBroadcastStartPeer();
+        }
     }
 
     private void receiverConnectivity() {
@@ -180,13 +184,14 @@ public class BlockchainService {
     }
 
     private final BroadcastReceiver connectivityReceiver = new BroadcastReceiver() {
+        // Process broadcasts in order so a stale offline check cannot stop a newer connection.
+        private final Executor connectivityChecks = Executors.newSingleThreadExecutor();
         private boolean hasConnectivity;
         private boolean hasStorage = true;
 
         @Override
         public void onReceive(final Context context, final Intent intent) {
-            new Thread(new Runnable() {
-
+            connectivityChecks.execute(new Runnable() {
                 @Override
                 public void run() {
                     try {
@@ -194,10 +199,8 @@ public class BlockchainService {
                     } catch (BlockStoreException e) {
                         e.printStackTrace();
                     }
-
                 }
-            }).start();
-
+            });
         }
 
         private void onReceive(final Intent intent) throws BlockStoreException {
@@ -219,7 +222,7 @@ public class BlockchainService {
                 check();
             } else if (BroadcastUtil.ACTION_START_PEER_MANAGER
                     .equals(action)) {
-                hasStorage = true;
+                hasConnectivity = NetworkUtil.isConnected();
                 check();
             }
         }
@@ -227,7 +230,7 @@ public class BlockchainService {
         @SuppressLint("Wakelock")
         private void check() throws BlockStoreException {
             BitherjSettings.AppMode mode = AppSharedPreference.getInstance().getAppMode();
-            if (mode == BitherjSettings.AppMode.COLD) {
+            if (mContext == null || peerCanNotRun || mode == BitherjSettings.AppMode.COLD) {
                 return;
             }
             final boolean hasEverything = hasConnectivity && hasStorage;
@@ -239,8 +242,11 @@ public class BlockchainService {
                 if (hasEverything) {
                     log.debug("acquiring wakelock");
                     callWekelock();
-                    if (!PeerManager.instance().isRunning()) {
+                    PeerManager manager = PeerManager.instance();
+                    if (!manager.isRunning()) {
                         startPeer();
+                    } else if (!manager.isConnected()) {
+                        manager.requestReconnectNow();
                     }
                 } else {
                     PeerManager.instance().stop();
