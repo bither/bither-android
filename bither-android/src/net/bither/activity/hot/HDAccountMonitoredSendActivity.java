@@ -35,7 +35,6 @@ import net.bither.bitherj.core.PeerManager;
 import net.bither.bitherj.core.Tx;
 import net.bither.bitherj.crypto.KeyCrypterException;
 import net.bither.bitherj.crypto.hd.DeterministicKey;
-import net.bither.bitherj.crypto.hd.HDKeyDerivation;
 import net.bither.bitherj.crypto.mnemonic.MnemonicException;
 import net.bither.bitherj.exception.TxBuilderException;
 import net.bither.bitherj.qrcode.QRCodeTxTransport;
@@ -161,8 +160,13 @@ public class HDAccountMonitoredSendActivity extends SendActivity implements Dial
 
     @Override
     public void onConfirm() {
+        String unsigned = QRCodeTxTransport.getHDAccountMonitoredUnsignedTx(tx, toAddress, (HDAccount) address);
+        if (Utils.isEmpty(unsigned)) {
+            showSigningFailed();
+            return;
+        }
         Intent intent = new Intent(this, UnsignedTxQrCodeActivity.class);
-        intent.putExtra(BitherSetting.INTENT_REF.QR_CODE_STRING, QRCodeTxTransport.getHDAccountMonitoredUnsignedTx(tx, toAddress, (HDAccount) address));
+        intent.putExtra(BitherSetting.INTENT_REF.QR_CODE_STRING, unsigned);
         intent.putExtra(BitherSetting.INTENT_REF.TITLE_STRING, getString(R.string
                 .unsigned_transaction_qr_code_title));
         startActivityForResult(intent, BitherSetting.INTENT_REF.SIGN_TX_REQUEST_CODE);
@@ -174,7 +178,11 @@ public class HDAccountMonitoredSendActivity extends SendActivity implements Dial
         if (requestCode == BitherSetting.INTENT_REF.SIGN_TX_REQUEST_CODE) {
             if (resultCode == RESULT_OK) {
                 btnSend.setEnabled(false);
-                final String qr = data.getStringExtra(ScanActivity.INTENT_EXTRA_RESULT);
+                final String qr = data == null ? null : data.getStringExtra(ScanActivity.INTENT_EXTRA_RESULT);
+                if (tx == null || Utils.isEmpty(qr)) {
+                    showSigningFailed();
+                    return;
+                }
                 if (!dp.isShowing()) {
                     dp.show();
                 }
@@ -182,21 +190,36 @@ public class HDAccountMonitoredSendActivity extends SendActivity implements Dial
                     @Override
                     public void run() {
                         String[] array = QRCodeUtil.splitString(qr);
+                        if (array.length != tx.getIns().size()) {
+                            showSigningFailed();
+                            return;
+                        }
                         ArrayList<byte[]> sigs = new ArrayList<>();
                         for (String s : array) {
+                            if ((s.length() & 1) != 0 || !s.matches("[0-9a-fA-F]+")) {
+                                showSigningFailed();
+                                return;
+                            }
                             sigs.add(Utils.hexStringToByteArray(s));
                         }
                         if (tx.isSegwitAddress()) {
                             HDAccount account = (HDAccount) address;
                             List<HDAccount.HDAccountAddress> addresses = account.getSigningAddressesForInputs(tx
                                     .getIns());
+                            if (addresses.size() != sigs.size()) {
+                                showSigningFailed();
+                                return;
+                            }
                             List<byte[]> signatures = new ArrayList<>();
                             List<byte[]> witnesses = new ArrayList<>();
                             for (int i = 0; i < addresses.size(); i++) {
                                 HDAccount.HDAccountAddress hdAccountAddress = addresses.get(i);
                                 if (hdAccountAddress.getPathType().isSegwit()) {
-                                    DeterministicKey root = HDKeyDerivation.createMasterPubKeyFromExtendedBytes(account.getExternalPub(hdAccountAddress.getPathType()));
-                                    DeterministicKey key = root.deriveSoftened(hdAccountAddress.getIndex());
+                                    DeterministicKey key = account.getSegwitSigningPubKey(hdAccountAddress);
+                                    if (key == null) {
+                                        showSigningFailed();
+                                        return;
+                                    }
                                     signatures.add(getRedeemScript(key.getPubKey()));
                                     witnesses.add(sigs.get(i));
                                 } else {
@@ -219,18 +242,7 @@ public class HDAccountMonitoredSendActivity extends SendActivity implements Dial
                                 }
                             });
                         } else {
-                            runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (dp.isShowing()) {
-                                        dp.dismiss();
-                                    }
-                                    DropdownMessage.showDropdownMessage
-                                            (HDAccountMonitoredSendActivity.this, R.string
-                                                    .unsigned_transaction_sign_failed);
-                                    btnSend.setEnabled(true);
-                                }
-                            });
+                            showSigningFailed();
                         }
                     }
                 }.start();
@@ -240,6 +252,14 @@ public class HDAccountMonitoredSendActivity extends SendActivity implements Dial
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    private void showSigningFailed() {
+        runOnUiThread(() -> {
+            if (dp.isShowing()) dp.dismiss();
+            DropdownMessage.showDropdownMessage(this, R.string.unsigned_transaction_sign_failed);
+            btnSend.setEnabled(true);
+        });
     }
 
     private void sendTx() {
