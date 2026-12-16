@@ -332,6 +332,9 @@ public class CompleteTransactionRunnable extends BaseRunnable {
                 case TxNotEnoughMoney:
                     format = R.string.send_failed_missing_btc;
                     break;
+                case TxNotEnoughFee:
+                    format = R.string.send_failed_insufficient_fee;
+                    break;
                 case TxDustOut:
                     format = R.string.send_failed_dust_out_put;
                     break;
