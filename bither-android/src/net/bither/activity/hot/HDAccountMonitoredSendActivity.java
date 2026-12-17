@@ -26,7 +26,6 @@ import net.bither.BitherSetting;
 import net.bither.R;
 import net.bither.SendActivity;
 import net.bither.bitherj.api.PushTxThirdParty;
-import net.bither.bitherj.core.AbstractHD;
 import net.bither.bitherj.core.AddressManager;
 import net.bither.bitherj.core.Coin;
 import net.bither.bitherj.core.HDAccount;
@@ -116,11 +115,6 @@ public class HDAccountMonitoredSendActivity extends SendActivity implements Dial
         HDAccount account = (HDAccount) address;
         try {
             boolean isSegwitChangeAddress = AppSharedPreference.getInstance().isSegwitAddressType();
-            if (isSegwitChangeAddress) {
-                if (address instanceof HDAccount && ((HDAccount) address).getExternalPub(AbstractHD.PathType.EXTERNAL_BIP49_PATH) == null) {
-                    isSegwitChangeAddress = false;
-                }
-            }
             tx = account.newTx(toAddress, btcAmount, isSegwitChangeAddress, dynamicFeeBase, true);
         } catch (Exception e) {
             e.printStackTrace();
@@ -182,7 +176,8 @@ public class HDAccountMonitoredSendActivity extends SendActivity implements Dial
             if (resultCode == RESULT_OK) {
                 btnSend.setEnabled(false);
                 final String qr = data == null ? null : data.getStringExtra(ScanActivity.INTENT_EXTRA_RESULT);
-                if (tx == null || Utils.isEmpty(qr)) {
+                if (tx == null || Utils.isEmpty(qr) || tx.getTxVer() != Tx.TX_VERSION ||
+                        tx.getTxLockTime() != Tx.TX_LOCKTIME) {
                     showSigningFailed();
                     return;
                 }

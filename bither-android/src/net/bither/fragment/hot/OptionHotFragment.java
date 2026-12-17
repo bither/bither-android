@@ -69,7 +69,6 @@ import net.bither.bitherj.core.HDAccount;
 import net.bither.bitherj.core.PeerManager;
 import net.bither.bitherj.crypto.SecureCharSequence;
 import net.bither.bitherj.crypto.hd.DeterministicKey;
-import net.bither.bitherj.db.AbstractDb;
 import net.bither.bitherj.exception.AddressFormatException;
 import net.bither.bitherj.qrcode.QRCodeUtil;
 import net.bither.bitherj.utils.Utils;
@@ -468,34 +467,26 @@ public class OptionHotFragment extends Fragment implements Selectable,
                 return;
             }
             final AddressManager addressManager = AddressManager.getInstance();
-            if (addressManager.hasHDAccountHot()) {
-                final boolean needSegwitPub = addressManager.getHDAccountHot()
-                        .getExternalPub(AbstractHD.PathType.EXTERNAL_BIP49_PATH) == null;
-                if (addressManager.hasHDAccountMonitored() && AbstractDb.hdAccountProvider.getSegwitExternalPub(addressManager.getHDAccountMonitored().getHdSeedId()) == null) {
-                    DialogConfirmTask tip = new DialogConfirmTask(getActivity(), getString(R.string.address_type_switch_hd_account_cold_no_segwit_pub_tips), new Runnable() {
-                        @Override
-                        public void run() {
-                            ThreadUtil.runOnMainThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    changeAddressType(needSegwitPub);
-                                }
-                            });
-                        }
-                    }, false);
-                    tip.setCancelable(false);
-                    tip.show();
-                } else {
-                    changeAddressType(needSegwitPub);
-                }
-            } else if (addressManager.hasHDAccountMonitored()) {
-                if (AbstractDb.hdAccountProvider.getSegwitExternalPub(addressManager.getHDAccountMonitored().getHdSeedId()) == null) {
-                    DropdownMessage.showDropdownMessage(getActivity(), getString(R.string.address_type_switch_hd_account_cold_no_segwit_pub_tips));
-                } else {
-                    changeAddressType(false);
-                }
-            } else {
+            HDAccount hot = addressManager.getHDAccountHot();
+            HDAccount monitored = addressManager.getHDAccountMonitored();
+            if (hot == null && monitored == null) {
                 DropdownMessage.showDropdownMessage(getActivity(), getString(R.string.open_segwit_only_support_hd_account));
+                return;
+            }
+            final boolean needSegwitPub = hot != null && !hot.hasCompleteSegwitAddresses();
+            if (monitored != null && !monitored.hasCompleteSegwitAddresses()) {
+                String message = getString(R.string.address_type_switch_hd_account_cold_no_segwit_pub_tips);
+                if (hot == null || !monitored.isLegacyMonitoredAccount()) {
+                    DropdownMessage.showDropdownMessage(getActivity(), message);
+                    return;
+                }
+                // A hot account can still switch alongside a legacy, regular-only monitored account.
+                Runnable onConfirm = () -> ThreadUtil.runOnMainThread(() -> changeAddressType(needSegwitPub));
+                DialogConfirmTask tip = new DialogConfirmTask(getActivity(), message, onConfirm, false);
+                tip.setCancelable(false);
+                tip.show();
+            } else {
+                changeAddressType(needSegwitPub);
             }
         }
     };
@@ -524,12 +515,11 @@ public class OptionHotFragment extends Fragment implements Selectable,
                                             });
                                             HDAccount account = AddressManager.getInstance().getHDAccountHot();
                                             try {
-                                                account.addSegwitPub(password);
+                                                if (account != null) account.addSegwitPub(password);
                                             } finally {
                                                 password.wipe();
                                             }
-                                            if (AbstractDb.hdAccountAddressProvider.externalAddress(
-                                                    account.getHdSeedId(), AbstractHD.PathType.EXTERNAL_BIP49_PATH) != null) {
+                                            if (account != null && account.hasCompleteSegwitAddresses()) {
                                                 PeerManager.instance().refreshBloomFilterAndMempool();
                                                 applyAddressType(isSegwit);
                                             } else {

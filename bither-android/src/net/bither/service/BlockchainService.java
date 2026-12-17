@@ -73,7 +73,12 @@ public class BlockchainService {
     private boolean connectivityReceivered = false;
     private boolean isRepeatingAlarmSet = false;
 
+    // Do not hold this lock during SPV downloads or wallet synchronization.
+    private final Object peerLifecycle = new Object();
+    private volatile int peerGeneration;
     private volatile boolean peerCanNotRun = false;
+    private Runnable pendingSendCheck;
+    private volatile int completedPeerStarts;
     private volatile Context mContext;
 
     public static BlockchainService getInstance() {
@@ -110,9 +115,51 @@ public class BlockchainService {
     }
 
     public void ensurePeerConnection() {
-        if (mContext != null && !peerCanNotRun && !PeerManager.instance().isConnected()) {
-            BroadcastUtil.sendBroadcastStartPeer();
+        ensurePeerConnection(null);
+    }
+
+    // Run the send check on the same queue as network and storage changes. The
+    // caller needs the actual startup result, which a posted broadcast cannot give.
+    public void ensurePeerConnection(@Nullable Runnable onChecked) {
+        synchronized (peerLifecycle) {
+            if (mContext != null && !peerCanNotRun && !PeerManager.instance().isConnected()) {
+                Intent intent = new Intent(BroadcastUtil.ACTION_START_PEER_MANAGER);
+                if (onChecked == null) {
+                    connectivityReceiver.enqueue(intent, null);
+                } else {
+                    // Repeated taps share one attempt. Report its result to the latest screen.
+                    boolean pending = pendingSendCheck != null;
+                    pendingSendCheck = onChecked;
+                    if (!pending) {
+                        int generation = peerGeneration;
+                        connectivityReceiver.enqueue(intent, () -> finishSendCheck(generation));
+                    }
+                }
+                return;
+            }
         }
+        if (onChecked != null) onChecked.run();
+    }
+
+    private void finishSendCheck(int generation) {
+        Runnable completion;
+        synchronized (peerLifecycle) {
+            if (generation != peerGeneration) return;
+            completion = pendingSendCheck;
+            pendingSendCheck = null;
+        }
+        if (completion != null) completion.run();
+    }
+
+    private void stopPeers() {
+        Runnable completion;
+        synchronized (peerLifecycle) {
+            peerGeneration++;
+            completion = pendingSendCheck;
+            pendingSendCheck = null;
+            PeerManager.instance().stop();
+        }
+        if (completion != null) completion.run();
     }
 
     private void receiverConnectivity() {
@@ -123,6 +170,7 @@ public class BlockchainService {
         intentFilter.addAction(BroadcastUtil.ACTION_START_PEER_MANAGER);
         registerReceiver(connectivityReceiver, intentFilter);
         connectivityReceivered = true;
+        connectivityReceiver.connectivityChecks.execute(connectivityReceiver::refreshStorageState);
     }
 
     private void registerReceiver(@Nullable BroadcastReceiver receiver, IntentFilter filter) {
@@ -154,7 +202,7 @@ public class BlockchainService {
 
     public void onStop() {
         if (AppSharedPreference.getInstance().getAppMode() != BitherjSettings.AppMode.COLD && mContext != null) {
-            PeerManager.instance().stop();
+            stopPeers();
             PeerManager.instance().onDestroy();
             if (mBitherTimer != null) {
                 mBitherTimer.stopTimer();
@@ -183,54 +231,77 @@ public class BlockchainService {
         new Thread(new DownloadSpvRunnable()).start();
     }
 
-    private final BroadcastReceiver connectivityReceiver = new BroadcastReceiver() {
+    private final ConnectivityReceiver connectivityReceiver = new ConnectivityReceiver();
+
+    private class ConnectivityReceiver extends BroadcastReceiver {
         // Process broadcasts in order so a stale offline check cannot stop a newer connection.
         private final Executor connectivityChecks = Executors.newSingleThreadExecutor();
         private boolean hasConnectivity;
-        private boolean hasStorage = true;
+        private volatile boolean hasStorage = true;
+
+        private void refreshStorageState() {
+            Context context = mContext;
+            if (context == null) return;
+            // STORAGE_OK can be missed while unregistered. Only STORAGE_LOW is sticky.
+            try {
+                hasStorage = context.registerReceiver(null,
+                        new IntentFilter(Intent.ACTION_DEVICE_STORAGE_LOW)) == null;
+            } catch (RuntimeException e) {
+                log.warn("Could not refresh storage state, keeping the last known value", e);
+            }
+        }
 
         @Override
         public void onReceive(final Context context, final Intent intent) {
+            enqueue(intent, null);
+        }
+
+        void enqueue(final Intent intent, @Nullable Runnable onChecked) {
+            int generation = peerGeneration;
+            int previousStarts = completedPeerStarts;
             connectivityChecks.execute(new Runnable() {
                 @Override
                 public void run() {
                     try {
-                        onReceive(intent);
+                        // A send queued behind automatic startup shares its result, including
+                        // a failed SPV download. Network and storage events must still run.
+                        if (onChecked != null && previousStarts != completedPeerStarts) return;
+                        onReceive(intent, generation);
                     } catch (BlockStoreException e) {
                         e.printStackTrace();
+                    } finally {
+                        if (onChecked != null) onChecked.run();
                     }
                 }
             });
         }
 
-        private void onReceive(final Intent intent) throws BlockStoreException {
+        private void onReceive(final Intent intent, int generation) throws BlockStoreException {
             final String action = intent.getAction();
+            // Storage broadcasts describe the device even when the queued peer work has expired.
+            boolean storageLow = Intent.ACTION_DEVICE_STORAGE_LOW.equals(action);
+            boolean storageOk = Intent.ACTION_DEVICE_STORAGE_OK.equals(action);
+            if (storageLow || storageOk) {
+                hasStorage = storageOk;
+                log.info(storageOk ? "device storage ok" : "device storage low");
+            }
+            if (generation != peerGeneration) return;
             if (ConnectivityManager.CONNECTIVITY_ACTION.equals(action)) {
                 hasConnectivity = !intent.getBooleanExtra(
                         ConnectivityManager.EXTRA_NO_CONNECTIVITY, false);
                 log.info("network is " + (hasConnectivity ? "up" : "down"));
-                check();
-            } else if (Intent.ACTION_DEVICE_STORAGE_LOW.equals(action)) {
-                hasStorage = false;
-                log.info("device storage low");
-
-                check();
-            } else if (Intent.ACTION_DEVICE_STORAGE_OK.equals(action)) {
-                hasStorage = true;
-                log.info("device storage ok");
-
-                check();
-            } else if (BroadcastUtil.ACTION_START_PEER_MANAGER
-                    .equals(action)) {
+            } else if (storageOk || BroadcastUtil.ACTION_START_PEER_MANAGER.equals(action)) {
                 hasConnectivity = NetworkUtil.isConnected();
-                check();
+            } else if (!storageLow) {
+                return;
             }
+            check(generation);
         }
 
         @SuppressLint("Wakelock")
-        private void check() throws BlockStoreException {
+        private void check(int generation) throws BlockStoreException {
             BitherjSettings.AppMode mode = AppSharedPreference.getInstance().getAppMode();
-            if (mContext == null || peerCanNotRun || mode == BitherjSettings.AppMode.COLD) {
+            if (generation != peerGeneration || mContext == null || peerCanNotRun || mode == BitherjSettings.AppMode.COLD) {
                 return;
             }
             final boolean hasEverything = hasConnectivity && hasStorage;
@@ -244,7 +315,7 @@ public class BlockchainService {
                     callWekelock();
                     PeerManager manager = PeerManager.instance();
                     if (!manager.isRunning()) {
-                        startPeer();
+                        startPeer(generation);
                     } else if (!manager.isConnected()) {
                         manager.requestReconnectNow();
                     }
@@ -255,7 +326,7 @@ public class BlockchainService {
                 PeerManager.instance().stop();
             }
         }
-    };
+    }
 
     public void stopAndUnregister() {
         peerCanNotRun = true;
@@ -263,18 +334,15 @@ public class BlockchainService {
             unregisterReceiver(connectivityReceiver);
             connectivityReceivered = false;
         }
-        PeerManager.instance().stop();
+        stopPeers();
     }
 
     public void startAndRegister() {
         peerCanNotRun = false;
+        int generation = peerGeneration;
         receiverConnectivity();
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                startPeer();
-            }
-        }).start();
+        // Serialize explicit registration with automatic startup and send checks.
+        connectivityReceiver.connectivityChecks.execute(() -> startPeer(generation));
     }
 
     private void callWekelock() {
@@ -293,14 +361,22 @@ public class BlockchainService {
 
     private boolean spvFinishedReceivered = false;
 
-    private synchronized void startPeer() {
+    private boolean canStartPeer(int generation) {
+        return generation == peerGeneration && !peerCanNotRun && mContext != null
+                && connectivityReceiver.hasStorage
+                && AppSharedPreference.getInstance().getAppMode() != BitherjSettings.AppMode.COLD
+                && NetworkUtil.isConnected()
+                && (!AppSharedPreference.getInstance().getSyncBlockOnlyWifi()
+                    || NetworkUtil.isConnectedType() == NetworkUtil.NetworkType.Wifi);
+    }
+
+    private void startPeer(int generation) {
+        boolean attempted = false;
         try {
-            if (peerCanNotRun) {
+            if (!canStartPeer(generation) || UpgradeUtil.needUpgrade()) {
                 return;
             }
-            if (UpgradeUtil.needUpgrade()) {
-                return;
-            }
+            attempted = true;
             if (!AppSharedPreference.getInstance().getDownloadSpvFinish() || BlockChain.getInstance().getLastBlock() == null) {
                 Block block = BlockUtil.dowloadSpvBlock();
                 if (block == null) {
@@ -312,53 +388,57 @@ public class BlockchainService {
             if (!Utils.isEmpty(customPeerDnsOrIp)) {
                 peerManager.setCustomPeer(customPeerDnsOrIp, AppSharedPreference.getInstance().getNetworkCustomPeerPort());
             }
-            if (AppSharedPreference.getInstance().getAppMode() != BitherjSettings.AppMode.COLD) {
-                if (!AppSharedPreference.getInstance().getBitherjDoneSyncFromSpv()) {
-                    if (!peerManager.isConnected()) {
-                        peerManager.start();
-                        if (!spvFinishedReceivered) {
-                            final IntentFilter intentFilter = new IntentFilter();
-                            intentFilter.addAction(NotificationAndroidImpl.ACTION_SYNC_FROM_SPV_FINISHED);
-                            spvFinishedReceiver = new SPVFinishedReceiver();
-                            registerReceiver(spvFinishedReceiver, intentFilter);
-                            spvFinishedReceivered = true;
-                        }
+            if (AppSharedPreference.getInstance().getBitherjDoneSyncFromSpv()) {
+                validStartPeerManager(generation);
+            } else {
+                synchronized (peerLifecycle) {
+                    // A stop or a Wi-Fi change can happen during the blocking download.
+                    if (!canStartPeer(generation) || peerManager.isConnected()) return;
+                    if (!spvFinishedReceivered) {
+                        final IntentFilter intentFilter = new IntentFilter();
+                        intentFilter.addAction(NotificationAndroidImpl.ACTION_SYNC_FROM_SPV_FINISHED);
+                        spvFinishedReceiver = new SPVFinishedReceiver();
+                        registerReceiver(spvFinishedReceiver, intentFilter);
+                        spvFinishedReceivered = true;
                     }
-                } else {
-                    validStartPeerManager();
+                    peerManager.start();
                 }
             }
         } catch (Exception e) {
             e.printStackTrace();
+        } finally {
+            synchronized (peerLifecycle) {
+                if (attempted && generation == peerGeneration) completedPeerStarts++;
+            }
         }
     }
 
-    private void validStartPeerManager() {
+    private void validStartPeerManager(int generation) {
+        if (!canStartPeer(generation)) return;
         if (!AddressManager.getInstance().addressIsSyncComplete()) {
             if (TransactionsUtil.isReloading) {
                 return;
             }
             try {
                 TransactionsUtil.getMyTxFromBither();
-                validStartPeerManager();
+                validStartPeerManager(generation);
             } catch (Exception exception) {
                 exception.printStackTrace();
                 AbstractApp.notificationService.sendBroadcastAddressTxLoadError();
             }
         } else {
-            startPeerManager();
+            startPeerManager(generation);
         }
     }
 
-    private void startPeerManager() {
+    private void startPeerManager(int generation) {
         if (AddressManager.getInstance().addressIsSyncComplete()
                 && AppSharedPreference.getInstance().getBitherjDoneSyncFromSpv()
                 && AppSharedPreference.getInstance().getDownloadSpvFinish()) {
-            NetworkUtil.NetworkType networkType = NetworkUtil.isConnectedType();
-            boolean networkIsAvailadble = (!AppSharedPreference.getInstance().getSyncBlockOnlyWifi())
-                    || (networkType == NetworkUtil.NetworkType.Wifi);
-            if (networkIsAvailadble && !PeerManager.instance().isConnected()) {
-                PeerManager.instance().start();
+            synchronized (peerLifecycle) {
+                if (canStartPeer(generation) && !PeerManager.instance().isConnected()) {
+                    PeerManager.instance().start();
+                }
             }
         }
 
@@ -378,26 +458,28 @@ public class BlockchainService {
         @Override
         public void onReceive(Context context, Intent intent) {
             LogUtil.d("block", "sendBroadcastSyncSPVFinished onReceive");
+            int generation = peerGeneration;
             new Thread(new Runnable() {
                 @Override
                 public void run() {
-                    spvFinishedReceiveValidStartPeerManager();
+                    spvFinishedReceiveValidStartPeerManager(generation);
                 }
             }).start();
         }
     }
 
-    private void spvFinishedReceiveValidStartPeerManager() {
+    private void spvFinishedReceiveValidStartPeerManager(int generation) {
         try {
+            if (!canStartPeer(generation)) return;
             if (!AddressManager.getInstance().addressIsSyncComplete()) {
                 if (TransactionsUtil.isReloading) {
                     return;
                 }
                 TransactionsUtil.getMyTxFromBither();
-                spvFinishedReceiveValidStartPeerManager();
+                spvFinishedReceiveValidStartPeerManager(generation);
                 return;
             }
-            startPeerManager();
+            startPeerManager(generation);
             if (spvFinishedReceiver != null && spvFinishedReceivered) {
                 unregisterReceiver(spvFinishedReceiver);
                 spvFinishedReceivered = false;

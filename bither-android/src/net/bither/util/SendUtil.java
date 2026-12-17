@@ -1,11 +1,14 @@
 package net.bither.util;
 
 import android.app.Activity;
+import android.os.Build;
 
 import net.bither.R;
 import net.bither.bitherj.core.PeerManager;
 import net.bither.service.BlockchainService;
 import net.bither.ui.base.DropdownMessage;
+
+import java.lang.ref.WeakReference;
 
 public class SendUtil {
 
@@ -14,16 +17,24 @@ public class SendUtil {
             DropdownMessage.showDropdownMessage(activity, R.string.tip_network_error);
             return false;
         }
-        if (!isSyncComplete) {
-            DropdownMessage.showDropdownMessage(activity, activity.getString(R.string.no_sync_complete));
-            return false;
-        }
         PeerManager manager = PeerManager.instance();
         long targetHeight = manager.getVerifiedSyncHeight();
+        // An unsynced address may need this reconnect before it can finish syncing.
         if (targetHeight < 0) {
-            BlockchainService.getInstance().ensurePeerConnection();
-            DropdownMessage.showDropdownMessage(activity, manager.isRunning()
-                    ? R.string.tip_no_peers_connected_scan : R.string.tip_no_peers_connected);
+            WeakReference<Activity> screen = new WeakReference<>(activity);
+            BlockchainService.getInstance().ensurePeerConnection(() -> ThreadUtil.runOnMainThread(() -> {
+                Activity current = screen.get();
+                if (current == null || current.isFinishing() ||
+                        (Build.VERSION.SDK_INT >= 17 && current.isDestroyed())) return;
+                // A peer can finish connecting while this callback waits on the main thread.
+                int message = peerConnectionMessage(manager.getVerifiedSyncHeight(),
+                        manager.isConnected(), manager.isRunning());
+                if (message != 0) DropdownMessage.showDropdownMessage(current, message);
+            }));
+            return false;
+        }
+        if (!isSyncComplete) {
+            DropdownMessage.showDropdownMessage(activity, R.string.no_sync_complete);
             return false;
         }
         long remaining = targetHeight - manager.getLastBlockHeight();
@@ -36,5 +47,10 @@ public class SendUtil {
             return false;
         }
         return true;
+    }
+
+    static int peerConnectionMessage(long verifiedHeight, boolean connected, boolean running) {
+        if (connected) return verifiedHeight < 0 ? R.string.no_sync_complete : 0;
+        return running ? R.string.tip_no_peers_connected_scan : R.string.tip_no_peers_connected;
     }
 }
