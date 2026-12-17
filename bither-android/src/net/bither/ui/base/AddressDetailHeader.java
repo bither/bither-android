@@ -248,7 +248,7 @@ public class AddressDetailHeader extends FrameLayout implements DialogFragmentFa
         @Override
         public void onClick(View v) {
             if (address != null) {
-                if (!SendUtil.isCanSend(activity, address.isSyncComplete())) {
+                if (!SendUtil.isCanSend(activity, address)) {
                     return;
                 }
                 if (address.getBalance() <= 0) {

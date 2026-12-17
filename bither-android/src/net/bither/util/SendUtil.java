@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.os.Build;
 
 import net.bither.R;
+import net.bither.bitherj.core.Address;
 import net.bither.bitherj.core.PeerManager;
 import net.bither.service.BlockchainService;
 import net.bither.ui.base.DropdownMessage;
@@ -12,7 +13,7 @@ import java.lang.ref.WeakReference;
 
 public class SendUtil {
 
-    static public boolean isCanSend(Activity activity, boolean isSyncComplete) {
+    static public boolean isCanSend(Activity activity, Address address) {
         if (!NetworkUtil.isConnected()) {
             DropdownMessage.showDropdownMessage(activity, R.string.tip_network_error);
             return false;
@@ -27,13 +28,18 @@ public class SendUtil {
                 if (current == null || current.isFinishing() ||
                         (Build.VERSION.SDK_INT >= 17 && current.isDestroyed())) return;
                 // A peer can finish connecting while this callback waits on the main thread.
-                int message = peerConnectionMessage(manager.getVerifiedSyncHeight(),
-                        manager.isConnected(), manager.isRunning());
+                long height = manager.getVerifiedSyncHeight();
+                int message = peerConnectionMessage(height, manager.isConnected(), manager.isRunning());
                 if (message != 0) DropdownMessage.showDropdownMessage(current, message);
+                else checkSync(current, address, manager, height);
             }));
             return false;
         }
-        if (!isSyncComplete) {
+        return checkSync(activity, address, manager, targetHeight);
+    }
+
+    private static boolean checkSync(Activity activity, Address address, PeerManager manager, long targetHeight) {
+        if (!address.isSyncComplete()) {
             DropdownMessage.showDropdownMessage(activity, R.string.no_sync_complete);
             return false;
         }
