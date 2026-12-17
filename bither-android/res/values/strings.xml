@@ -113,7 +113,7 @@
     <string name="send_progress_dialog_message">Sending</string>
     <string name="send_success">Send success</string>
     <string name="send_failed">Send failed</string>
-    <string name="send_failed_insufficient_fee">Send failed. Insufficient funds for the miner fee.</string>
+    <string name="send_failed_insufficient_fee">Send failed. Insufficient funds to cover the miner fee.</string>
     <string name="send_failed_missing_btc">Send failed. Lack of %s BTC.</string>
     <string name="send_failed_dust_out_put">Send failed. Sending coins this few will be ignored.</string>
     <string name="send_failed_pendding">Send failed. %s BTC to be confirmed.\nPlease wait for another confirmation.</string>

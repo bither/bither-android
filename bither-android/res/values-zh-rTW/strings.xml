@@ -106,7 +106,7 @@
     <string name="send_progress_dialog_message">發送中</string>
     <string name="send_success">發送成功</string>
     <string name="send_failed">發送失敗</string>
-    <string name="send_failed_insufficient_fee">礦工費不足，發送失敗</string>
+    <string name="send_failed_insufficient_fee">發送失敗. 餘額不足以支付礦工費.</string>
     <string name="send_failed_missing_btc">發送失敗. 可用餘額中缺少%s BTC.</string>
     <string name="send_failed_dust_out_put">發送失敗. 這樣小額的交易會被忽略.</string>
     <string name="send_failed_pendding">發送失敗. %s BTC 正在等待確認.\n請等待一個新的確認後再交易.</string>
