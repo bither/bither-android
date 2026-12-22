@@ -5,6 +5,8 @@ import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.IntentFilter;
 
+import net.bither.util.BroadcastUtil;
+
 import org.junit.Test;
 
 import java.lang.reflect.Field;
@@ -13,7 +15,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public class BlockchainServiceTest {
@@ -49,11 +53,45 @@ public class BlockchainServiceTest {
         }
     }
 
+    @Test public void startRequestsRecheckStorageAndNotifyOnlyWhenItChanges() throws Exception {
+        BlockchainService service = new BlockchainService();
+        BroadcastReceiver receiver = (BroadcastReceiver) field(service, "connectivityReceiver").get(service);
+        ExecutorService queue = (ExecutorService) field(receiver, "connectivityChecks").get(receiver);
+        StorageContext context = new StorageContext();
+        field(service, "mContext").set(service, context);
+        try {
+            context.low = true;
+            restartBeforeDelivery(service, receiver, queue, BroadcastUtil.ACTION_START_PEER_MANAGER);
+            assertTrue(service.isStorageLow());
+            restartBeforeDelivery(service, receiver, queue, BroadcastUtil.ACTION_START_PEER_MANAGER);
+            assertTrue(service.isStorageLow());
+            assertEquals(1, context.notifications);
+
+            // Space was freed without a STORAGE_OK broadcast. Only a successful query can clear the warning.
+            context.low = false;
+            context.denyQuery = true;
+            restartBeforeDelivery(service, receiver, queue, BroadcastUtil.ACTION_START_PEER_MANAGER);
+            assertTrue(service.isStorageLow());
+            assertEquals(1, context.notifications);
+
+            context.denyQuery = false;
+            restartBeforeDelivery(service, receiver, queue, BroadcastUtil.ACTION_START_PEER_MANAGER);
+            assertFalse(service.isStorageLow());
+            assertEquals(2, context.notifications);
+        } finally {
+            queue.shutdownNow();
+        }
+    }
+
     private static class StorageContext extends ContextWrapper {
         boolean low;
         boolean denyQuery;
+        int notifications;
 
         StorageContext() { super(null); }
+
+        @Override public String getPackageName() { return "net.bither"; }
+        @Override public void sendBroadcast(Intent intent) { notifications++; }
 
         @Override public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) {
             if (receiver != null) return null;
@@ -66,12 +104,43 @@ public class BlockchainServiceTest {
         BlockchainService service = new BlockchainService();
         BroadcastReceiver receiver = (BroadcastReceiver) field(service, "connectivityReceiver").get(service);
         ExecutorService queue = (ExecutorService) field(receiver, "connectivityChecks").get(receiver);
-        Field hasStorage = field(receiver, "hasStorage");
+        StorageContext context = new StorageContext();
+        field(service, "mContext").set(service, context);
         try {
             restartBeforeDelivery(service, receiver, queue, Intent.ACTION_DEVICE_STORAGE_LOW);
-            assertFalse(hasStorage.getBoolean(receiver));
+            assertTrue(service.isStorageLow());
+            assertEquals(1, context.notifications);
             restartBeforeDelivery(service, receiver, queue, Intent.ACTION_DEVICE_STORAGE_OK);
-            assertTrue(hasStorage.getBoolean(receiver));
+            assertFalse(service.isStorageLow());
+            assertEquals(2, context.notifications);
+        } finally {
+            queue.shutdownNow();
+        }
+    }
+
+    @Test public void failedStorageNotificationsKeepConnectivityWorkerAlive() throws Exception {
+        BlockchainService service = new BlockchainService();
+        BroadcastReceiver receiver = (BroadcastReceiver) field(service, "connectivityReceiver").get(service);
+        ExecutorService queue = (ExecutorService) field(receiver, "connectivityChecks").get(receiver);
+        StorageContext context = new StorageContext() {
+            @Override public void sendBroadcast(Intent intent) {
+                notifications++;
+                throw new SecurityException("Storage notification denied");
+            }
+        };
+        field(service, "mContext").set(service, context);
+        try {
+            Thread worker = queue.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+            restartBeforeDelivery(service, receiver, queue, Intent.ACTION_DEVICE_STORAGE_LOW);
+            assertTrue(service.isStorageLow());
+            restartBeforeDelivery(service, receiver, queue, Intent.ACTION_DEVICE_STORAGE_OK);
+            assertFalse(service.isStorageLow());
+            context.low = true;
+            restartBeforeDelivery(service, receiver, queue, BroadcastUtil.ACTION_START_PEER_MANAGER);
+            assertTrue(service.isStorageLow());
+            assertEquals(3, context.notifications);
+            // The executor replaces a worker after an uncaught exception, masking the failure.
+            assertSame(worker, queue.submit(Thread::currentThread).get(5, TimeUnit.SECONDS));
         } finally {
             queue.shutdownNow();
         }

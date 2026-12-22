@@ -60,6 +60,8 @@ import javax.annotation.Nonnull;
 
 public class BlockchainService {
 
+    public static final String ACTION_STORAGE_STATE_CHANGED = "net.bither.STORAGE_STATE_CHANGED";
+
     private static BlockchainService instance;
 
     private static final Logger log = LoggerFactory
@@ -233,22 +235,45 @@ public class BlockchainService {
 
     private final ConnectivityReceiver connectivityReceiver = new ConnectivityReceiver();
 
+    public boolean isStorageLow() {
+        return !connectivityReceiver.hasStorage;
+    }
+
     private class ConnectivityReceiver extends BroadcastReceiver {
         // Process broadcasts in order so a stale offline check cannot stop a newer connection.
         private final Executor connectivityChecks = Executors.newSingleThreadExecutor();
         private boolean hasConnectivity;
         private volatile boolean hasStorage = true;
 
+        private void setStorageAvailable(boolean available) {
+            if (hasStorage == available) return;
+            hasStorage = available;
+            // A stopped peer manager won't emit a connection change to refresh the UI.
+            Context context = mContext;
+            if (context != null) {
+                try {
+                    Intent changed = new Intent(ACTION_STORAGE_STATE_CHANGED);
+                    changed.setPackage(context.getPackageName());
+                    context.sendBroadcast(changed);
+                } catch (RuntimeException e) {
+                    log.warn("Could not notify storage state change", e);
+                }
+            }
+        }
+
         private void refreshStorageState() {
             Context context = mContext;
             if (context == null) return;
             // STORAGE_OK can be missed while unregistered. Only STORAGE_LOW is sticky.
+            boolean available;
             try {
-                hasStorage = context.registerReceiver(null,
+                available = context.registerReceiver(null,
                         new IntentFilter(Intent.ACTION_DEVICE_STORAGE_LOW)) == null;
             } catch (RuntimeException e) {
                 log.warn("Could not refresh storage state, keeping the last known value", e);
+                return;
             }
+            setStorageAvailable(available);
         }
 
         @Override
@@ -281,16 +306,19 @@ public class BlockchainService {
             // Storage broadcasts describe the device even when the queued peer work has expired.
             boolean storageLow = Intent.ACTION_DEVICE_STORAGE_LOW.equals(action);
             boolean storageOk = Intent.ACTION_DEVICE_STORAGE_OK.equals(action);
+            boolean startRequested = BroadcastUtil.ACTION_START_PEER_MANAGER.equals(action);
             if (storageLow || storageOk) {
-                hasStorage = storageOk;
+                setStorageAvailable(storageOk);
                 log.info(storageOk ? "device storage ok" : "device storage low");
+            } else if (startRequested) {
+                refreshStorageState();
             }
             if (generation != peerGeneration) return;
             if (ConnectivityManager.CONNECTIVITY_ACTION.equals(action)) {
                 hasConnectivity = !intent.getBooleanExtra(
                         ConnectivityManager.EXTRA_NO_CONNECTIVITY, false);
                 log.info("network is " + (hasConnectivity ? "up" : "down"));
-            } else if (storageOk || BroadcastUtil.ACTION_START_PEER_MANAGER.equals(action)) {
+            } else if (storageOk || startRequested) {
                 hasConnectivity = NetworkUtil.isConnected();
             } else if (!storageLow) {
                 return;

@@ -162,6 +162,7 @@ public class HotActivity extends BaseFragmentActivity {
         registerReceiver(addressIsLoadingReceiver, new IntentFilter(NotificationAndroidImpl.ACTION_ADDRESS_TX_LOADING_STATE));
         IntentFilter connectionFilter = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
         connectionFilter.addAction(ConnectedChangeBroadcast);
+        connectionFilter.addAction(BlockchainService.ACTION_STORAGE_STATE_CHANGED);
         registerReceiver(connectionChangeReceiver, connectionFilter);
         registerReceiver(minerFeeBroadcastReceiver, new IntentFilter(NotificationAndroidImpl.ACTION_MINER_FEE_CHANGE));
     }
@@ -612,6 +613,7 @@ public class HotActivity extends BaseFragmentActivity {
         if (!connected) unsyncedBlocks = 0;
 
         String message = null;
+        boolean showStorageWarning = false;
         if (!online) {
             message = getString(R.string.tip_network_error);
         } else if (!Utils.isEmpty(loadingAddress)) {
@@ -621,10 +623,11 @@ public class HotActivity extends BaseFragmentActivity {
         } else if (!connected && !AddressManager.getInstance().noAddress()
                 && (!AppSharedPreference.getInstance().getSyncBlockOnlyWifi()
                 || NetworkUtil.isConnectedType() == NetworkUtil.NetworkType.Wifi)) {
-            message = getString(R.string.tip_no_peers_connected_scan);
+            showStorageWarning = BlockchainService.getInstance().isStorageLow();
+            message = getString(showStorageWarning ? R.string.tip_storage_low : R.string.tip_no_peers_connected_scan);
         }
         tvAlert.setText(message);
-        pbAlert.setVisibility(online && message != null ? View.VISIBLE : View.GONE);
+        pbAlert.setVisibility(online && message != null && !showStorageWarning ? View.VISIBLE : View.GONE);
         llAlert.setVisibility(message != null ? View.VISIBLE : View.GONE);
     }
 

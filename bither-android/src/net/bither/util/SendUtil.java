@@ -23,13 +23,15 @@ public class SendUtil {
         // An unsynced address may need this reconnect before it can finish syncing.
         if (targetHeight < 0) {
             WeakReference<Activity> screen = new WeakReference<>(activity);
-            BlockchainService.getInstance().ensurePeerConnection(() -> ThreadUtil.runOnMainThread(() -> {
+            BlockchainService service = BlockchainService.getInstance();
+            service.ensurePeerConnection(() -> ThreadUtil.runOnMainThread(() -> {
                 Activity current = screen.get();
                 if (current == null || current.isFinishing() ||
                         (Build.VERSION.SDK_INT >= 17 && current.isDestroyed())) return;
                 // A peer can finish connecting while this callback waits on the main thread.
                 long height = manager.getVerifiedSyncHeight();
-                int message = peerConnectionMessage(height, manager.isConnected(), manager.isRunning());
+                int message = peerConnectionMessage(height, manager.isConnected(), manager.isRunning(),
+                        service.isStorageLow());
                 if (message != 0) DropdownMessage.showDropdownMessage(current, message);
                 else checkSync(current, address, manager, height);
             }));
@@ -55,8 +57,9 @@ public class SendUtil {
         return true;
     }
 
-    static int peerConnectionMessage(long verifiedHeight, boolean connected, boolean running) {
+    static int peerConnectionMessage(long verifiedHeight, boolean connected, boolean running, boolean storageLow) {
         if (connected) return verifiedHeight < 0 ? R.string.no_sync_complete : 0;
+        if (storageLow) return R.string.tip_storage_low;
         return running ? R.string.tip_no_peers_connected_scan : R.string.tip_no_peers_connected;
     }
 }

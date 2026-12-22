@@ -98,6 +98,10 @@ public final class PeerListFragment extends ListFragment {
     }
 
     private void updateEmptyText() {
+        if (BlockchainService.getInstance().isStorageLow()) {
+            setEmptyText(getString(R.string.tip_storage_low));
+            return;
+        }
         setEmptyText(getString(PeerManager.instance().isRunning()
                 ? R.string.tip_no_peers_connected_scan : R.string.tip_no_peers_connected));
     }
@@ -233,10 +237,12 @@ public final class PeerListFragment extends ListFragment {
         @Override
         protected void onStartLoading() {
             super.onStartLoading();
+            IntentFilter filter = new IntentFilter(NotificationAndroidImpl.ACTION_PEER_STATE);
+            filter.addAction(BlockchainService.ACTION_STORAGE_STATE_CHANGED);
             if (Build.VERSION.SDK_INT > Build.VERSION_CODES.TIRAMISU) {
-                context.registerReceiver(broadcastReceiver, new IntentFilter(NotificationAndroidImpl.ACTION_PEER_STATE), Context.RECEIVER_NOT_EXPORTED);
+                context.registerReceiver(broadcastReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
             } else {
-                context.registerReceiver(broadcastReceiver, new IntentFilter(NotificationAndroidImpl.ACTION_PEER_STATE));
+                context.registerReceiver(broadcastReceiver, filter);
             }
             reloadPeers();
         }
