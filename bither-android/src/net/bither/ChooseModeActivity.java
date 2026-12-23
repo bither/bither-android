@@ -41,11 +41,13 @@ import android.view.animation.Animation;
 import android.view.animation.Animation.AnimationListener;
 import android.view.animation.AnimationUtils;
 import android.widget.Button;
+import android.widget.TextView;
 
 import net.bither.activity.cold.ColdActivity;
 import net.bither.activity.hot.HotActivity;
 import net.bither.bitherj.BitherjSettings;
 import net.bither.bitherj.core.AddressManager;
+import net.bither.bitherj.core.PeerManager;
 import net.bither.bitherj.db.AbstractDb;
 import net.bither.preference.AppSharedPreference;
 import net.bither.runnable.HandlerMessage;
@@ -74,6 +76,7 @@ public class ChooseModeActivity extends BaseActivity {
     private static final int AnimHideDuration = 600;
     private static final int AnimGrowDuration = 500;
     private static final int ColdCheckInterval = 700;
+    private static final long RESTORE_TIMEOUT_MS = 60_000L;
 
     private View vColdBg;
     private View vWarmBg;
@@ -89,6 +92,9 @@ public class ChooseModeActivity extends BaseActivity {
     private Button btnChangeToCold;
 
     private boolean receiverRegistered = false;
+    private boolean restoringExistingBlock;
+    private Runnable restoreTimeout;
+    private boolean canChangeToCold;
 
     private ColdWalletInitCheckView vColdWalletInitCheck;
     private DialogUpgrade dialogUpgrade;
@@ -206,6 +212,7 @@ public class ChooseModeActivity extends BaseActivity {
     };
 
     private void initActivity() {
+        stopWarmWait();
         setContentView(R.layout.activity_choose_mode);
         BitherjSettings.AppMode appMode = AppSharedPreference.getInstance().getAppMode();
         if (appMode == null) {
@@ -239,10 +246,9 @@ public class ChooseModeActivity extends BaseActivity {
                     return;
                 }
                 if (hasBlock) BitherApplication.startBlockchainService();
-                if (!hasBlock || !AppSharedPreference.getInstance().getDownloadSpvFinish()) {
+                if (!hasBlock || !isSpvReady()) {
                     initView();
-                    checkWarmDataReady();
-                    dowloadSpvBlock();
+                    beginWarmWait(hasBlock);
                     configureWarmWait();
                 } else {
                     gotoActivity(appMode);
@@ -280,10 +286,8 @@ public class ChooseModeActivity extends BaseActivity {
         btnWarmExtraRetry.setOnClickListener(warmRetryClick);
         btnChangeToCold = (Button) findViewById(R.id.btn_change_to_cold);
         btnChangeToCold.setOnClickListener(changeToColdClick);
-        if (AddressManager.getInstance().getAllAddresses().size() > 0
-                || AddressManager.getInstance().hasHDMKeychain()) {
-            btnChangeToCold.setVisibility(View.GONE);
-        }
+        canChangeToCold = AddressManager.getInstance().getAllAddresses().isEmpty()
+                && !AddressManager.getInstance().hasHDMKeychain();
     }
 
     private OnClickListener changeToColdClick = new OnClickListener() {
@@ -610,35 +614,90 @@ public class ChooseModeActivity extends BaseActivity {
         }
     };
 
+    boolean isSpvReady() {
+        return AppSharedPreference.getInstance().getDownloadSpvFinish();
+    }
+
     private void checkWarmDataReady() {
-        if (receiverRegistered) {
-            return;
-        }
-        receiverRegistered = true;
+        if (receiverRegistered) return;
         registerReceiver(warmDataReadyReceiver, new IntentFilter(BroadcastUtil.ACTION_DOWLOAD_SPV_BLOCK));
+        receiverRegistered = true;
+    }
+
+    void beginWarmWait(boolean hasBlock) {
+        restoringExistingBlock = hasBlock;
+        checkWarmDataReady();
+        if (hasBlock) scheduleRestoreTimeout();
+        dowloadSpvBlock();
+    }
+
+    // A peer start can be declined without a completion broadcast. A timeout
+    // offers retry, but keeps listening for verification already in progress.
+    private void scheduleRestoreTimeout() {
+        cancelRestoreTimeout();
+        restoreTimeout = new Runnable() {
+            @Override public void run() {
+                if (restoreTimeout != this || isFinishing()) return;
+                restoreTimeout = null;
+                if (isSpvReady()) {
+                    finishWarmWait(true);
+                } else {
+                    showWarmRetry(true);
+                }
+            }
+        };
+        vWarm.postDelayed(restoreTimeout, RESTORE_TIMEOUT_MS);
+    }
+
+    private void cancelRestoreTimeout() {
+        if (restoreTimeout != null) {
+            vWarm.removeCallbacks(restoreTimeout);
+            restoreTimeout = null;
+        }
     }
 
     @Override
     protected void onDestroy() {
-        unregisterWarmDataReadyReceiver();
+        stopWarmWait();
         super.onDestroy();
     }
 
-    private void unregisterWarmDataReadyReceiver() {
+    void stopWarmWait() {
+        cancelRestoreTimeout();
+        if (vWarm != null) vWarm.removeCallbacks(warmReadyAnimation);
         if (receiverRegistered) {
             unregisterReceiver(warmDataReadyReceiver);
             receiverRegistered = false;
         }
     }
 
+    boolean isPeerRunning() {
+        return PeerManager.instance().isRunning();
+    }
+
+    void recheckPeerConnection() {
+        BlockchainService.getInstance().ensurePeerConnection();
+    }
+
     private final OnClickListener warmRetryClick = new OnClickListener() {
 
         @Override
         public void onClick(View v) {
+            if (isFinishing() || llWarmExtraError.getVisibility() != View.VISIBLE) return;
             llWarmExtraError.setVisibility(View.GONE);
             llWarmExtraWaiting.setVisibility(View.VISIBLE);
-            checkWarmDataReady();
-            dowloadSpvBlock();
+            // Only a timeout keeps the receiver registered. Reinitializing SPV here
+            // could clear the completion flag just written by the running peer.
+            if (restoringExistingBlock && receiverRegistered && isPeerRunning()) {
+                if (isSpvReady()) {
+                    finishWarmWait(true);
+                } else {
+                    scheduleRestoreTimeout();
+                    recheckPeerConnection();
+                }
+                return;
+            }
+            beginWarmWait(restoringExistingBlock);
         }
     };
 
@@ -646,29 +705,47 @@ public class ChooseModeActivity extends BaseActivity {
 
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (!receiverRegistered || isFinishing()) return;
             LogUtil.d("broadcase", intent.getAction());
             boolean completed = intent.getBooleanExtra(BroadcastUtil.ACTION_DOWLOAD_SPV_BLOCK_STATE, false);
-            unregisterWarmDataReadyReceiver();
-            if (AppSharedPreference.getInstance().getDownloadSpvFinish() && completed) {
-                llWarmExtraError.setVisibility(View.GONE);
-                llWarmExtraWaiting.setVisibility(View.VISIBLE);
-                vWarm.postDelayed(new Runnable() {
-
-                    @Override
-                    public void run() {
-                        ObjectAnimator animator = ObjectAnimator.ofFloat(new ShowHideView(new
-                                        View[]{}, new View[]{vWarmExtra}), "Progress",
-                                1).setDuration(AnimHideDuration);
-                        animator.setInterpolator(new AccelerateDecelerateInterpolator());
-                        animator.addListener(warmClickAnimListener);
-                        animator.start();
-                    }
-                }, 200);
-            } else {
-                llWarmExtraError.setVisibility(View.VISIBLE);
-                llWarmExtraWaiting.setVisibility(View.GONE);
-            }
+            finishWarmWait(completed && isSpvReady());
         }
+    };
+
+    private void finishWarmWait(boolean ready) {
+        stopWarmWait();
+        if (ready) {
+            llWarmExtraError.setVisibility(View.GONE);
+            llWarmExtraWaiting.setVisibility(View.VISIBLE);
+            vWarm.postDelayed(warmReadyAnimation, 200);
+        } else {
+            showWarmRetry(false);
+        }
+    }
+
+    static int warmRetryMessage(boolean timedOut, boolean storageLow) {
+        if (storageLow) return R.string.tip_storage_low;
+        return timedOut ? R.string.choose_mode_warm_timeout : R.string.network_or_connection_error;
+    }
+
+    private void showWarmRetry(boolean timedOut) {
+        TextView message = findViewById(R.id.tv_warm_extra_error);
+        boolean storageLow = restoringExistingBlock && BlockchainService.getInstance().isStorageLow();
+        message.setText(warmRetryMessage(timedOut, storageLow));
+        // Only offer a mode change after an actual failure, never during live verification.
+        btnChangeToCold.setVisibility(!timedOut && canChangeToCold ? View.VISIBLE : View.GONE);
+        llWarmExtraError.setVisibility(View.VISIBLE);
+        llWarmExtraWaiting.setVisibility(View.GONE);
+    }
+
+    private final Runnable warmReadyAnimation = () -> {
+        if (isFinishing()) return;
+        ObjectAnimator animator = ObjectAnimator.ofFloat(new ShowHideView(new
+                        View[]{}, new View[]{vWarmExtra}), "Progress",
+                1).setDuration(AnimHideDuration);
+        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.addListener(warmClickAnimListener);
+        animator.start();
     };
 
     private void configureWarmWait() {
@@ -711,7 +788,7 @@ public class ChooseModeActivity extends BaseActivity {
         return spn;
     }
 
-    private void dowloadSpvBlock() {
+    void dowloadSpvBlock() {
         BlockchainService.getInstance().downloadSpvBlock();
     }
 

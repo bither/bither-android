@@ -19,6 +19,7 @@ package net.bither;
 import android.app.ActivityManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import net.bither.bitherj.AbstractApp;
 import net.bither.bitherj.BitherjSettings;
@@ -120,10 +121,19 @@ public class AndroidImplAbstractApp extends AbstractApp {
                         .getString("verified_headers_v1", null);
             }
 
+            private SharedPreferences.Editor mainnetResumeEditor(String record) {
+                return BitherApplication.mContext.getSharedPreferences("mainnet", Context.MODE_PRIVATE)
+                        .edit().putString("verified_headers_v1", record);
+            }
+
             @Override
             public void setMainnetResumeRecord(String record) {
-                BitherApplication.mContext.getSharedPreferences("mainnet", Context.MODE_PRIVATE)
-                        .edit().putString("verified_headers_v1", record).apply();
+                mainnetResumeEditor(record).apply();
+            }
+
+            @Override
+            public boolean commitMainnetResumeRecord(String record) {
+                return mainnetResumeEditor(record).commit();
             }
 
             @Override
