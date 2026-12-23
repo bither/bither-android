@@ -732,6 +732,9 @@
     <!-- Monitor HD -->
     <string name="monitor_cold_hd_account">Monitor Cold HD Account</string>
     <string name="monitor_cold_hd_account_limit">You can only monitor 1 cold HD account</string>
+    <string name="monitor_hd_repair_hint">Some monitored addresses are missing. Open “Monitor Cold HD Account” and rescan the original cold wallet’s HD monitoring QR code.</string>
+    <string name="monitor_hd_repair_failed">Could not restore the addresses. Check that the HD monitoring QR code is from the original cold wallet and includes SegWit.</string>
+    <string name="monitor_hd_repair_success">Addresses restored. The balance will update after syncing.</string>
     <string name="monitor_cold_hd_account_failed">Monitor cold HD account failed</string>
     <string name="monitor_cold_hd_account_failed_duplicated">Monitor failed. This account is already in Bither.</string>
     <string name="monitor_cold_hd_account_success">Monitor cold HD account success, Load UTXO only</string>

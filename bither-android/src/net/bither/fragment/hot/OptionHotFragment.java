@@ -475,7 +475,8 @@ public class OptionHotFragment extends Fragment implements Selectable,
             }
             final boolean needSegwitPub = hot != null && !hot.hasCompleteSegwitAddresses();
             if (monitored != null && !monitored.hasCompleteSegwitAddresses()) {
-                String message = getString(R.string.address_type_switch_hd_account_cold_no_segwit_pub_tips);
+                String message = getString(monitored.needsMonitoredSegwitRepair()
+                        ? R.string.monitor_hd_repair_hint : R.string.address_type_switch_hd_account_cold_no_segwit_pub_tips);
                 if (hot == null || !monitored.isLegacyMonitoredAccount()) {
                     DropdownMessage.showDropdownMessage(getActivity(), message);
                     return;
@@ -603,7 +604,8 @@ public class OptionHotFragment extends Fragment implements Selectable,
 
         @Override
         public void onClick(View v) {
-            if (AddressManager.getInstance().hasHDAccountMonitored()) {
+            HDAccount monitored = AddressManager.getInstance().getHDAccountMonitored();
+            if (monitored != null && !monitored.needsMonitoredSegwitRepair()) {
                 DropdownMessage.showDropdownMessage(getActivity(), R.string
                         .monitor_cold_hd_account_limit);
                 return;
@@ -732,11 +734,18 @@ public class OptionHotFragment extends Fragment implements Selectable,
                             p2shp2wpkhKey = DeterministicKey.deserializeB58(p2shp2wpkhC);
                         }
                         final DeterministicKey finalP2shp2wpkhKey = p2shp2wpkhKey;
+                        final HDAccount monitored = AddressManager.getInstance().getHDAccountMonitored();
+                        if (monitored != null && (p2shp2wpkhKey == null || !key.isPubKeyOnly()
+                                || !p2shp2wpkhKey.isPubKeyOnly()
+                                || !firstAddress.equals(monitored.getFirstAddressFromDb()))) {
+                            showHdMonitorResult(progress, R.string.monitor_hd_repair_failed);
+                            return;
+                        }
                         ThreadUtil.runOnMainThread(new Runnable() {
                             @Override
                             public void run() {
                                 if (!finishHdMonitorProgress(progress)) return;
-                                if (isRepeatHD(firstAddress)) {
+                                if (monitored == null && isRepeatHD(firstAddress)) {
                                     DropdownMessage
                                             .showDropdownMessage(getActivity(), R.string.monitor_cold_hd_account_failed_duplicated);
                                 }
@@ -745,21 +754,30 @@ public class OptionHotFragment extends Fragment implements Selectable,
 
                                     @Override
                                     public void run() {
+                                        if (!finishHdMonitorProgress(progress)) return;
                                         new ThreadNeedService(progress, getActivity()) {
                                             @Override
                                             public void runWithService
                                                     (BlockchainService service) {
                                                 try {
-                                                    final HDAccount account = new HDAccount(key.getPubKeyExtended(), finalP2shp2wpkhKey == null ? null : finalP2shp2wpkhKey.getPubKeyExtended(),
-                                                            false, false, null);
+                                                    HDAccount account = monitored;
+                                                    if (account == null) {
+                                                        account = new HDAccount(key.getPubKeyExtended(), finalP2shp2wpkhKey == null
+                                                                ? null : finalP2shp2wpkhKey.getPubKeyExtended(), false, false, null);
+                                                    } else if (account != AddressManager.getInstance().getHDAccountMonitored()
+                                                            || !account.repairMonitoredSegwitAddresses(key, finalP2shp2wpkhKey)) {
+                                                        showHdMonitorResult(progress, R.string.monitor_hd_repair_failed);
+                                                        return;
+                                                    }
                                                     if (service != null) {
                                                         service.stopAndUnregister();
                                                     }
-                                                    AddressManager.getInstance().setHDAccountMonitored(account);
+                                                    if (monitored == null) AddressManager.getInstance().setHDAccountMonitored(account);
                                                     if (service != null) {
                                                         service.startAndRegister();
                                                     }
-                                                    showHdMonitorResult(progress, R.string.monitor_cold_hd_account_success);
+                                                    showHdMonitorResult(progress, monitored == null
+                                                            ? R.string.monitor_cold_hd_account_success : R.string.monitor_hd_repair_success);
                                                 } catch (HDAccount
                                                                  .DuplicatedHDAccountException
                                                         e) {

@@ -710,6 +710,9 @@
     <!-- Monitor HD -->
     <string name="monitor_cold_hd_account">监控冷 HD 账户</string>
     <string name="monitor_cold_hd_account_limit">只能监控 1 个冷 HD 账户</string>
+    <string name="monitor_hd_repair_hint">监控地址不完整，请打开“监控冷 HD 账户”，重新扫描原冷钱包的 HD 账户监控二维码。</string>
+    <string name="monitor_hd_repair_failed">地址恢复失败，请确认扫描的是原冷钱包支持隔离验证的 HD 账户监控二维码。</string>
+    <string name="monitor_hd_repair_success">地址已恢复，同步完成后余额将更新。</string>
     <string name="monitor_cold_hd_account_failed">监控冷 HD 账户失败</string>
     <string name="monitor_cold_hd_account_failed_duplicated">监控失败. 这个账户已经存在.</string>
     <string name="monitor_cold_hd_account_success">监控冷 HD 账户成功，只会加载未花费交易</string>
