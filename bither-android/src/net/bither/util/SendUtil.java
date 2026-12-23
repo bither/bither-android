@@ -24,25 +24,28 @@ public class SendUtil {
         if (targetHeight < 0) {
             WeakReference<Activity> screen = new WeakReference<>(activity);
             BlockchainService service = BlockchainService.getInstance();
-            service.ensurePeerConnection(() -> ThreadUtil.runOnMainThread(() -> {
+            int initialMessage = pendingPeerMessage(manager.isConnected(), service.isStorageLow());
+            Runnable onChecked = () -> ThreadUtil.runOnMainThread(() -> {
                 Activity current = screen.get();
                 if (current == null || current.isFinishing() ||
                         (Build.VERSION.SDK_INT >= 17 && current.isDestroyed())) return;
                 // A peer can finish connecting while this callback waits on the main thread.
                 long height = manager.getVerifiedSyncHeight();
-                int message = peerConnectionMessage(height, manager.isConnected(), manager.isRunning(),
-                        service.isStorageLow());
-                if (message != 0) DropdownMessage.showDropdownMessage(current, message);
-                else checkSync(current, address, manager, height);
-            }));
-            return false;
+                int message = peerConnectionMessage(height, manager.isConnected(), service.isStorageLow());
+                if (message == 0) checkSync(current, address, manager, height, initialMessage);
+                else if (shouldShowMessage(initialMessage, message)) DropdownMessage.showDropdownMessage(current, message);
+            });
+            return requestPeerCheck(service, () -> DropdownMessage.showDropdownMessage(activity, initialMessage),
+                    onChecked);
         }
-        return checkSync(activity, address, manager, targetHeight);
+        return checkSync(activity, address, manager, targetHeight, 0);
     }
 
-    private static boolean checkSync(Activity activity, Address address, PeerManager manager, long targetHeight) {
+    private static boolean checkSync(Activity activity, Address address, PeerManager manager, long targetHeight,
+                                     int initialMessage) {
+        boolean showSyncWarning = shouldShowMessage(initialMessage, R.string.no_sync_complete);
         if (!address.isSyncComplete()) {
-            DropdownMessage.showDropdownMessage(activity, R.string.no_sync_complete);
+            if (showSyncWarning) DropdownMessage.showDropdownMessage(activity, R.string.no_sync_complete);
             return false;
         }
         long remaining = targetHeight - manager.getLastBlockHeight();
@@ -51,15 +54,30 @@ public class SendUtil {
             return false;
         }
         if (manager.isWaitingForBlocks()) {
-            DropdownMessage.showDropdownMessage(activity, R.string.no_sync_complete);
+            if (showSyncWarning) DropdownMessage.showDropdownMessage(activity, R.string.no_sync_complete);
             return false;
         }
         return true;
     }
 
-    static int peerConnectionMessage(long verifiedHeight, boolean connected, boolean running, boolean storageLow) {
-        if (connected) return verifiedHeight < 0 ? R.string.no_sync_complete : 0;
-        if (storageLow) return R.string.tip_storage_low;
-        return running ? R.string.tip_no_peers_connected_scan : R.string.tip_no_peers_connected;
+    static int pendingPeerMessage(boolean connected, boolean storageLow) {
+        if (connected) return R.string.no_sync_complete;
+        return storageLow ? R.string.tip_storage_low : R.string.tip_no_peers_connected;
+    }
+
+    static boolean requestPeerCheck(BlockchainService service, Runnable showInitialMessage, Runnable onChecked) {
+        // Startup can occupy the connection queue. Acknowledge the tap before queuing it.
+        showInitialMessage.run();
+        service.ensurePeerConnection(onChecked);
+        return false;
+    }
+
+    static boolean shouldShowMessage(int initialMessage, int message) {
+        return message != 0 && message != initialMessage;
+    }
+
+    static int peerConnectionMessage(long verifiedHeight, boolean connected, boolean storageLow) {
+        if (connected && verifiedHeight >= 0) return 0;
+        return pendingPeerMessage(connected, storageLow);
     }
 }
