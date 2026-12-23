@@ -205,14 +205,7 @@ public class TransactionListItem extends FrameLayout implements MarketTickerChan
         @Override
         public void onClick(View v) {
             if (address instanceof HDAccount) {
-                final Tx receipt = transaction;
-                DialogAddressFullForHD dialog = new DialogAddressFullForHD(activity, receipt, (HDAccount) address);
-                dialog.show(v);
-                dialog.lookupMissingAddresses(new Runnable() {
-                    @Override public void run() {
-                        if (transaction == receipt) showTransaction();
-                    }
-                });
+                new DialogAddressFullForHD(activity, transaction, (HDAccount) address).show(v);
                 return;
             }
             LinkedHashMap<String, Long> addresses = new LinkedHashMap<String, Long>();

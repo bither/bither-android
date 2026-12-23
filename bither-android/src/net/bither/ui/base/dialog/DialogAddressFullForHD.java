@@ -20,7 +20,6 @@ package net.bither.ui.base.dialog;
 
 import android.app.Activity;
 import android.graphics.Color;
-import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
@@ -29,9 +28,7 @@ import android.widget.ListView;
 
 import net.bither.R;
 import net.bither.bitherj.core.HDAccount;
-import net.bither.bitherj.core.In;
 import net.bither.bitherj.core.Out;
-import net.bither.bitherj.core.PeerManager;
 import net.bither.bitherj.core.Tx;
 import net.bither.bitherj.exception.ScriptException;
 import net.bither.bitherj.utils.Utils;
@@ -46,21 +43,13 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 
 /**
  * Created by songchenwen on 15/7/2.
  */
 public class DialogAddressFullForHD extends DialogWithArrow {
     private static final int MaxHeight = UIUtil.getScreenHeight() - UIUtil.dip2pix(100);
-    private static final Executor LOOKUP_WORKER = Executors.newSingleThreadExecutor();
     private Activity activity;
-    private final Tx tx;
-    private final HDAccount account;
-    private boolean incoming;
-    private boolean lookingUp;
-    private volatile boolean dismissed;
     private List<HDAccount.HDAccountAddress> ownAddresses;
     private LinkedHashMap<String, Long> foreignAddresses = new LinkedHashMap<String, Long>();
     private HashMap<String, Long> ownValues = new HashMap<String, Long>();
@@ -166,11 +155,7 @@ public class DialogAddressFullForHD extends DialogWithArrow {
             view = (SubtransactionListItem) convertView;
             view.setTextColor(Color.WHITE);
             String address = (String) foreignAddresses.keySet().toArray()[index];
-            if (lookingUp && activity.getString(R.string.address_cannot_be_parsed).equals(address)) {
-                view.setContent(activity.getString(R.string.address_lookup_from_peer), 0);
-            } else {
-                view.setContent(address, foreignAddresses.get(address));
-            }
+            view.setContent(address, foreignAddresses.get(address));
             return convertView;
         }
     };
@@ -178,15 +163,6 @@ public class DialogAddressFullForHD extends DialogWithArrow {
     public DialogAddressFullForHD(Activity context, Tx tx, HDAccount account) {
         super(context);
         activity = context;
-        this.tx = tx;
-        this.account = account;
-        loadAddresses();
-        initView();
-    }
-
-    private void loadAddresses() {
-        ownValues.clear();
-        foreignAddresses.clear();
         List<String> inAddresses = tx.getInAddresses();
         List<String> outAddresses = tx.getOutAddressList();
         ownAddresses = account.getRelatedAddressesForTx(tx, inAddresses);
@@ -199,65 +175,15 @@ public class DialogAddressFullForHD extends DialogWithArrow {
                 return lhs.getIndex() - rhs.getIndex();
             }
         });
+        boolean incoming;
         try {
             incoming = tx.deltaAmountFrom(account) >= 0;
         } catch (ScriptException e) {
             incoming = false;
         }
-        List<String> foreign = foreignAddresses(incoming ? inAddresses : outAddresses);
+        List<String> foreign = AddressFilter.foreignAddresses(incoming ? inAddresses : outAddresses, ownAddresses);
         initForeignAddresses(incoming, tx, foreign);
-    }
-
-    public void lookupMissingAddresses(final Runnable onUpdated) {
-        if (!incoming || lookingUp || tx.getBlockNo() <= 0 || tx.getBlockNo() == Tx.TX_UNCONFIRMED
-                || !foreignAddresses.containsKey(activity.getString(R.string.address_cannot_be_parsed))) return;
-        lookingUp = true;
-        adapter.notifyDataSetChanged();
-        LOOKUP_WORKER.execute(new Runnable() {
-            @Override public void run() {
-                if (dismissed) return;
-                List<In> inputs;
-                try {
-                    inputs = PeerManager.instance().lookupWitnessInputs(tx);
-                } catch (RuntimeException unavailable) {
-                    Log.w("DialogAddressFullForHD", "Could not complete input addresses", unavailable);
-                    inputs = Collections.emptyList();
-                }
-                final List<In> found = inputs;
-                activity.runOnUiThread(new Runnable() {
-                    @Override public void run() {
-                        finishLookup(found, onUpdated);
-                    }
-                });
-            }
-        });
-    }
-
-    @Override
-    protected void onStop() {
-        dismissed = true;
-        super.onStop();
-    }
-
-    private void finishLookup(List<In> found, Runnable onUpdated) {
-        lookingUp = false;
-        if (activity.isFinishing()) return;
-        if (!found.isEmpty()) {
-            HashMap<Integer, byte[]> programs = new HashMap<>();
-            for (In in : found) programs.put(in.getInSn(), in.getPrevOutScript());
-            for (In saved : tx.getIns()) {
-                byte[] program = programs.get(saved.getInSn());
-                if (program != null) saved.setPrevOutScript(program);
-            }
-            onUpdated.run();
-        }
-        if (!isShowing()) return;
-        if (!found.isEmpty()) {
-            loadAddresses();
-            lv.getLayoutParams().height = Math.min(caculateHeight(), MaxHeight);
-            lv.requestLayout();
-        }
-        adapter.notifyDataSetChanged();
+        initView();
     }
 
     private void initForeignAddresses(boolean isIncoming, Tx tx, List<String> foreign) {
@@ -369,13 +295,14 @@ public class DialogAddressFullForHD extends DialogWithArrow {
         return Math.min(caculateHeight(), MaxHeight) + UIUtil.dip2pix(20);
     }
 
-    private List<String> foreignAddresses(List<String> addresses) {
-        ArrayList<String> result = new ArrayList<String>(addresses);
-        for (HDAccount.HDAccountAddress a : ownAddresses) {
-            if (result.contains(a.getAddress())) {
-                result.remove(a.getAddress());
+    static final class AddressFilter {
+        static List<String> foreignAddresses(List<String> addresses, List<HDAccount.HDAccountAddress> ownAddresses) {
+            ArrayList<String> result = new ArrayList<String>(addresses);
+            for (HDAccount.HDAccountAddress a : ownAddresses) {
+                // A single wallet address can occur in several inputs or outputs.
+                result.removeAll(Collections.singleton(a.getAddress()));
             }
+            return result;
         }
-        return result;
     }
 }

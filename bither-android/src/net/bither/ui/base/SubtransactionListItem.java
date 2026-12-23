@@ -95,7 +95,6 @@ public class SubtransactionListItem extends FrameLayout implements View.OnClickL
     public static boolean isMessage(String address) {
         return Utils.compareString(address, BitherApplication.mContext.getString(R.string
                 .address_cannot_be_parsed)) || Utils.compareString(address,
-                BitherApplication.mContext.getString(R.string.address_lookup_from_peer)) || Utils.compareString(address,
                 BitherApplication.mContext.getString(R.string.input_coinbase)) || Utils
                 .compareString(address, BitherApplication.mContext.getString(R.string
                         .address_mine));
